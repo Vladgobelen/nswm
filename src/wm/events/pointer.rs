@@ -21,7 +21,23 @@ impl WindowManager {
             e.event
         };
 
-        let Some(client) = self.resolve_client(hit_win) else {
+        let resolved = self.resolve_client(hit_win);
+        eprintln!(
+            "[wm-ptr] PRESS btn={} event=0x{:x} child=0x{:x} hit=0x{:x} resolved={:?} active={:?} grabbed={} root=({},{})",
+            e.detail,
+            e.event,
+            e.child,
+            hit_win,
+            resolved.map(|w| format!("0x{:x}", w)),
+            self.active.map(|w| format!("0x{:x}", w)),
+            self.pointer_grabbed,
+            rx,
+            ry,
+        );
+
+        let Some(client) = resolved else {
+            let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
+            let _ = self.wm.conn.flush();
             return;
         };
 
@@ -48,6 +64,10 @@ impl WindowManager {
             } else {
                 Allow::REPLAY_POINTER
             };
+            eprintln!(
+                "[wm-ptr]   focusing 0x{:x} in_padding={} allow_events={:?}",
+                client, in_padding, mode
+            );
             let _ = self.wm.conn.allow_events(mode, x11rb::CURRENT_TIME);
             let _ = self.wm.conn.flush();
             self.focus_window(client);
@@ -128,6 +148,10 @@ impl WindowManager {
         self.lua_engine.update_cursor(rx, ry);
 
         if self.pointer_grabbed {
+            eprintln!(
+                "[wm-ptr] RELEASE while grabbed btn={} root=({},{})",
+                e.detail, rx, ry
+            );
             self.lua_engine.on_pointer_motion(rx, ry);
             self.lua_engine.on_pointer_release(rx, ry, e.detail);
             self.flush_lua_commands();

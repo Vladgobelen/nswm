@@ -116,6 +116,11 @@ impl WindowManager {
         self.frame_to_client.remove(&mc.frame_win);
         self.order.retain(|&w| w != client);
 
+        // Сразу обновляем _NET_CLIENT_LIST и WM_STATE = 0 до перерисовки и смены фокуса,
+        // чтобы nsbridge и панель мгновенно убрали окно из таскбара.
+        self.wm.set_client_wm_state(client, 0);
+        self.wm.update_client_list(&self.order);
+
         if mc.normal_rect.w >= 200 && mc.normal_rect.h >= 120 {
             self.store.update_geometry(
                 &mc.app_key,
@@ -144,7 +149,6 @@ impl WindowManager {
                 mc.rect.y as i16,
             );
             let _ = self.wm.conn.change_save_set(SetMode::DELETE, client);
-            self.wm.set_client_wm_state(client, 0);
             let _ = self.wm.conn.change_window_attributes(
                 self.wm.root,
                 &ChangeWindowAttributesAux::new().event_mask(
@@ -176,7 +180,6 @@ impl WindowManager {
             }
         }
 
-        self.wm.update_client_list(&self.order);
         self.sync_lua_state();
         let _ = self.wm.conn.flush();
     }
