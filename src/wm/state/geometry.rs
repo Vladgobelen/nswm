@@ -15,8 +15,25 @@ impl WindowManager {
         if mc.padding == pad {
             return;
         }
+        let old_pad = mc.padding;
         mc.padding = pad;
-        let rect = mc.rect;
+
+        let mut rect = mc.rect;
+        if mc.expand_by_padding && !mc.maximized && !mc.fullscreen {
+            let dw = (pad.left + pad.right) - (old_pad.left + old_pad.right);
+            let dh = (pad.top + pad.bottom) - (old_pad.top + old_pad.bottom);
+            rect.w = (rect.w + dw).min(self.workarea.w);
+            rect.h = (rect.h + dh).min(self.workarea.h);
+            rect.x = rect.x.clamp(
+                self.workarea.x,
+                (self.workarea.x + self.workarea.w - rect.w).max(self.workarea.x),
+            );
+            rect.y = rect.y.clamp(
+                self.workarea.y,
+                (self.workarea.y + self.workarea.h - rect.h).max(self.workarea.y),
+            );
+        }
+
         self.apply_client_geometry_inner(client, rect, true);
     }
 
@@ -78,7 +95,12 @@ impl WindowManager {
                     .width(cw)
                     .height(ch),
             );
-            mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+            mc.rebuild_decorations(
+                &self.wm,
+                &self.lua_engine,
+                &self.theme,
+                &mut self.scratch_buf,
+            );
         }
         let _ = self.wm.conn.flush();
         self.sync_lua_state();

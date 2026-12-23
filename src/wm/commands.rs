@@ -100,7 +100,12 @@ impl WindowManager {
                     }
                     WmCommand::RefreshDecorations(id) => {
                         if let Some(mc) = self.clients.get_mut(&id) {
-                            mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+                            mc.rebuild_decorations(
+                                &self.wm,
+                                &self.lua_engine,
+                                &self.theme,
+                                &mut self.scratch_buf,
+                            );
                         }
                     }
                     WmCommand::SetRuleBool(id, k, v) => self.set_rule_bool(id, &k, v),

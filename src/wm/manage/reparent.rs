@@ -49,11 +49,6 @@ impl WindowManager {
             .unwrap_or(false);
         let ignore_unmap = if was_viewable { 1 } else { 0 };
 
-        let init_pad_l = if spec.start_borderless { 0 } else { 5 };
-        let init_pad_t = if spec.start_borderless { 0 } else { 33 };
-        let init_cw = (r.w - if spec.start_borderless { 0 } else { 10 }).max(1) as u32;
-        let init_ch = (r.h - if spec.start_borderless { 0 } else { 38 }).max(1) as u32;
-
         // Временно отключаем SUBSTRUCTURE_NOTIFY на root на время reparent_window
         let _ = self.wm.conn.change_window_attributes(
             self.wm.root,
@@ -68,16 +63,16 @@ impl WindowManager {
         let _ = self.wm.conn.configure_window(
             client,
             &ConfigureWindowAux::new()
-                .x(init_pad_l)
-                .y(init_pad_t)
-                .width(init_cw)
-                .height(init_ch)
+                .x(0)
+                .y(0)
+                .width(r.w.max(1) as u32)
+                .height(r.h.max(1) as u32)
                 .border_width(0),
         );
         let _ = self
             .wm
             .conn
-            .reparent_window(client, frame.win, init_pad_l as i16, init_pad_t as i16);
+            .reparent_window(client, frame.win, 0, 0);
         let _ = self.wm.conn.map_window(client);
 
         // Возвращаем SUBSTRUCTURE_NOTIFY на root обратно

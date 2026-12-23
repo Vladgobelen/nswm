@@ -1,13 +1,12 @@
 //! Всплывающие контекстные меню (`PopupMenu`) и диалоговые окна Lua-виджетов.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use mlua::RegistryKey;
 use nstk::color::Color;
 use nstk::field::{Field, Invalidate};
 use nstk::geometry::Rect;
-use nstk::popup_menu::{PopupMenu, PopupMenuItem, PopupStyle};
+use nstk::popup_menu::{MenuActionKind, PopupMenu, PopupMenuItem, PopupStyle};
 use nstk::x11::window::WindowType;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
@@ -31,33 +30,48 @@ impl WindowManager {
         *self.popup_fired_key.borrow_mut() = None;
 
         let mut items = Vec::with_capacity(specs.len());
+        let mut key_slots: Vec<Option<RegistryKey>> = Vec::with_capacity(specs.len());
+
         for spec in specs {
             if spec.is_separator {
                 items.push(PopupMenuItem::separator());
                 continue;
             }
-            let fired_cell = Rc::clone(&self.popup_fired_key);
-            let key_slot = Rc::new(RefCell::new(spec.on_click));
-            let mut item = PopupMenuItem::new(spec.label, move || {
-                if let Some(k) = key_slot.borrow_mut().take() {
-                    *fired_cell.borrow_mut() = Some(k);
-                }
-            });
+            let idx = key_slots.len();
+            key_slots.push(spec.on_click);
+
+            let mut item = PopupMenuItem::new(
+                spec.label,
+                MenuActionKind::Run(idx.to_string()),
+            );
             if let Some(sc) = spec.shortcut {
                 item = item.with_shortcut(sc);
             }
             items.push(item);
         }
 
+        let fired_cell = Rc::clone(&self.popup_fired_key);
         let style = PopupStyle {
             window_radius: (6, 6, 6, 6),
             item_radius: (4, 4, 4, 4),
             ..Default::default()
         };
+
         let mut menu = PopupMenu::new(items)
             .with_width(220)
             .with_item_size(30, 4)
-            .with_style(style);
+            .with_style(style)
+            .with_executor(move |act| {
+                if let MenuActionKind::Run(idx_str) = act {
+                    if let Ok(idx) = idx_str.parse::<usize>() {
+                        if let Some(slot) = key_slots.get_mut(idx) {
+                            if let Some(k) = slot.take() {
+                                *fired_cell.borrow_mut() = Some(k);
+                            }
+                        }
+                    }
+                }
+            });
 
         let screen_rect = Rect::new(0, 0, self.wm.screen_w, self.wm.screen_h);
         if menu.open(Rc::clone(&self.x11_tk), x, y, screen_rect).is_ok() {

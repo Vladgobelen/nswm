@@ -16,6 +16,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use mlua::RegistryKey;
+use nstk::buffer::PixelBuffer;
 use nstk::field::{Field, Theme};
 use nstk::geometry::Rect;
 use nstk::popup_menu::PopupMenu;
@@ -31,6 +32,7 @@ pub struct WindowManager {
     pub wm: X11Wm,
     pub x11_tk: Rc<X11Backend>,
     pub theme: Theme,
+    pub scratch_buf: PixelBuffer,
     pub store: WindowStore,
     pub lua_engine: LuaWidgetEngine,
     pub clients: HashMap<Window, ManagedClient>,
@@ -56,10 +58,12 @@ impl WindowManager {
         let store = WindowStore::load_default();
         let workarea = wm.compute_workarea();
         lua_engine.update_metrics(workarea, (wm.screen_w, wm.screen_h));
+        let init_w = wm.screen_w.max(1) as u32;
         Self {
             wm,
             x11_tk,
             theme,
+            scratch_buf: PixelBuffer::new(init_w, 32),
             store,
             lua_engine,
             clients: HashMap::new(),

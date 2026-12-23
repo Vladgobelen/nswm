@@ -12,6 +12,7 @@ pub(super) struct ClientSpec {
     pub exe_path: String,
     pub title: String,
     pub frame_rect: Rect,
+    pub expand_by_padding: bool,
     pub start_fs: bool,
     pub start_max: bool,
     pub start_borderless: bool,
@@ -69,21 +70,23 @@ impl WindowManager {
             && saved.as_ref().map(|r| r.maximized).unwrap_or(false);
         let start_borderless = saved.as_ref().map(|r| r.borderless).unwrap_or(false);
 
-        let pad_w = if is_existing && !start_borderless { 10 } else { 0 };
-        let pad_h = if is_existing && !start_borderless { 38 } else { 0 };
+        let mut fw = (geom.width as i32).max(200);
+        let mut fh = (geom.height as i32).max(120);
+        let mut has_saved_size = false;
 
-        let mut fw = (geom.width as i32 + pad_w).max(200);
-        let mut fh = (geom.height as i32 + pad_h).max(120);
         if let Some(ref r) = saved {
             if r.remember_geometry {
                 if let (Some(sw), Some(sh)) = (r.w, r.h) {
                     if sw >= 200 && sh >= 120 {
                         fw = sw;
                         fh = sh;
+                        has_saved_size = true;
                     }
                 }
             }
         }
+
+        let expand_by_padding = is_existing && !start_borderless && !has_saved_size;
 
         let (mut fx, mut fy) = if let Some(ref r) = saved {
             if r.remember_geometry {
@@ -134,6 +137,7 @@ impl WindowManager {
             exe_path,
             title,
             frame_rect: Rect::new(fx, fy, fw, fh),
+            expand_by_padding,
             start_fs,
             start_max,
             start_borderless,

@@ -62,7 +62,7 @@ impl WindowManager {
                 let _ = mc.container.handle_press(lx, ly, e.detail);
                 let _ = mc.container.handle_click(lx, ly, e.detail);
                 if mc.container.is_dirty() {
-                    mc.render_frame(&self.wm, &self.theme);
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
             }
             self.flush_lua_commands();
@@ -111,7 +111,7 @@ impl WindowManager {
                 }
 
                 if mc.container.handle_hover(lx, ly) {
-                    mc.render_frame(&self.wm, &self.theme);
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
             }
 
@@ -139,7 +139,7 @@ impl WindowManager {
                 mc.container
                     .handle_release(e.detail, rx, ry, Some(&self.theme));
                 if mc.container.is_dirty() {
-                    mc.render_frame(&self.wm, &self.theme);
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
             }
         }

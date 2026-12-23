@@ -37,7 +37,12 @@ impl WindowManager {
                 if let Some(pmc) = self.clients.get_mut(&prev_win) {
                     pmc.focused = false;
                     self.wm.grab_frame_click(pmc.frame_win);
-                    pmc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+                    pmc.rebuild_decorations(
+                        &self.wm,
+                        &self.lua_engine,
+                        &self.theme,
+                        &mut self.scratch_buf,
+                    );
                     self.wm.update_client_net_state(
                         prev_win,
                         false,
@@ -53,7 +58,12 @@ impl WindowManager {
         if let Some(mc) = self.clients.get_mut(&client) {
             mc.focused = true;
             self.wm.ungrab_frame_click(mc.frame_win);
-            mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+            mc.rebuild_decorations(
+                &self.wm,
+                &self.lua_engine,
+                &self.theme,
+                &mut self.scratch_buf,
+            );
             self.wm.update_client_net_state(
                 client,
                 true,

@@ -1,4 +1,4 @@
-//! Клиентское окно в WM: состояние, рендеринг буфера рамки и сборка декораций из Lua.
+//! Клиентское окно в WM: состояние, полосный рендеринг рамки и сборка декораций из Lua.
 
 use nstk::buffer::PixelBuffer;
 use nstk::field::{Field, Invalidate, Theme};
@@ -13,7 +13,6 @@ pub struct ManagedClient {
     pub frame_win: Window,
     pub frame_gc: Gcontext,
     pub frame_depth: u8,
-    pub frame_buf: PixelBuffer,
     pub container: Field,
     pub app_key: String,
     pub class: String,
@@ -22,6 +21,7 @@ pub struct ManagedClient {
     pub rect: Rect,
     pub normal_rect: Rect,
     pub padding: Padding,
+    pub expand_by_padding: bool,
     pub cursor_zones: Vec<(Rect, String)>,
     pub focused: bool,
     pub hidden: bool,
@@ -53,33 +53,72 @@ impl ManagedClient {
         }
     }
 
-    pub fn render_frame(&mut self, wm: &X11Wm, theme: &Theme) {
-        let w = self.rect.w.max(1) as u32;
-        let h = self.rect.h.max(1) as u32;
-        if self.frame_buf.width != w || self.frame_buf.height != h {
-            self.frame_buf = PixelBuffer::new(w, h);
+    pub fn render_frame(&mut self, wm: &X11Wm, theme: &Theme, scratch_buf: &mut PixelBuffer) {
+        if self.fullscreen || self.borderless {
+            self.container.clear_dirty();
+            return;
         }
 
-        let hole = if self.fullscreen || self.borderless {
-            Some(Rect::new(0, 0, self.rect.w, self.rect.h))
-        } else {
-            let cw = (self.rect.w - self.padding.left - self.padding.right).max(0);
-            let ch = (self.rect.h - self.padding.top - self.padding.bottom).max(0);
-            Some(Rect::new(self.padding.left, self.padding.top, cw, ch))
+        let w = self.rect.w;
+        let h = self.rect.h;
+        if w <= 0 || h <= 0 {
+            self.container.clear_dirty();
+            return;
+        }
+
+        let hx0 = self.padding.left.clamp(0, w);
+        let hy0 = self.padding.top.clamp(0, h);
+        let hx1 = (w - self.padding.right).clamp(hx0, w);
+        let hy1 = (h - self.padding.bottom).clamp(hy0, h);
+
+        let mut render_band = |bx: i32, by: i32, bw: i32, bh: i32| {
+            if bw <= 0 || bh <= 0 {
+                return;
+            }
+            let uw = bw as u32;
+            let uh = bh as u32;
+            let needed = (uw * uh) as usize;
+            scratch_buf.width = uw;
+            scratch_buf.height = uh;
+            if scratch_buf.data.len() < needed {
+                scratch_buf.data.resize(needed, 0);
+            } else {
+                scratch_buf.data[..needed].fill(0);
+            }
+
+            self.container.draw_into(scratch_buf, -bx, -by, 1.0, theme);
+            wm.present_band_buffer(
+                self.frame_win,
+                self.frame_gc,
+                self.frame_depth,
+                bx,
+                by,
+                uw,
+                uh,
+                scratch_buf,
+            );
         };
 
-        self.container.draw_into(&mut self.frame_buf, 0, 0, 1.0, theme);
+        // 1. Верхняя полоса (заголовок + верхняя граница)
+        render_band(0, 0, w, hy0);
+        // 2. Нижняя полоса
+        render_band(0, hy1, w, h - hy1);
+        // 3. Левая полоса
+        render_band(0, hy0, hx0, hy1 - hy0);
+        // 4. Правая полоса
+        render_band(hx1, hy0, w - hx1, hy1 - hy0);
+
+        wm.flush();
         self.container.clear_dirty();
-        wm.present_frame_buffer(
-            self.frame_win,
-            self.frame_gc,
-            self.frame_depth,
-            &self.frame_buf,
-            hole,
-        );
     }
 
-    pub fn rebuild_decorations(&mut self, wm: &X11Wm, lua: &LuaWidgetEngine, theme: &Theme) {
+    pub fn rebuild_decorations(
+        &mut self,
+        wm: &X11Wm,
+        lua: &LuaWidgetEngine,
+        theme: &Theme,
+        scratch_buf: &mut PixelBuffer,
+    ) {
         self.container.clear_children();
         self.cursor_zones.clear();
         self.container.set_position(0, 0);
@@ -90,6 +129,6 @@ impl ManagedClient {
         }
         self.container.layout(Rect::new(0, 0, self.rect.w, self.rect.h));
         self.container.invalidate(Invalidate::Recursive);
-        self.render_frame(wm, theme);
+        self.render_frame(wm, theme, scratch_buf);
     }
 }

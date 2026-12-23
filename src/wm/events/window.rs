@@ -154,7 +154,12 @@ impl WindowManager {
                 .or_else(|| self.wm.prop_string(e.window, self.wm.atoms.wm_name));
             if let (Some(t), Some(mc)) = (title, self.clients.get_mut(&e.window)) {
                 mc.title = t;
-                mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+                mc.rebuild_decorations(
+                    &self.wm,
+                    &self.lua_engine,
+                    &self.theme,
+                    &mut self.scratch_buf,
+                );
             }
         }
     }
@@ -213,7 +218,7 @@ impl WindowManager {
         if let Some(&client) = self.frame_to_client.get(&e.window) {
             if let Some(mc) = self.clients.get_mut(&client) {
                 mc.container.invalidate(Invalidate::Recursive);
-                mc.render_frame(&self.wm, &self.theme);
+                mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
             }
         }
     }

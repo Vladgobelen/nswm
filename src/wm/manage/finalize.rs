@@ -1,6 +1,5 @@
 //! Регистрация `ManagedClient`, начальные режимы окна, Lua-хуки и выдача фокуса.
 
-use nstk::buffer::PixelBuffer;
 use nstk::color::Color;
 use nstk::field::Field;
 use x11rb::connection::Connection;
@@ -24,17 +23,11 @@ impl WindowManager {
         let mut container = Field::new(0, 0, normal_rect.w, normal_rect.h);
         container.set_bg(Some(Color::rgb(0x20, 0x20, 0x28)));
 
-        let frame_buf = PixelBuffer::new(
-            normal_rect.w.max(1) as u32,
-            normal_rect.h.max(1) as u32,
-        );
-
         let mut mc = ManagedClient {
             client,
             frame_win: frame.win,
             frame_gc: frame.gc,
             frame_depth: frame.depth,
-            frame_buf,
             container,
             app_key: spec.app_key,
             class: spec.class,
@@ -43,6 +36,7 @@ impl WindowManager {
             rect: normal_rect,
             normal_rect,
             padding: Padding::ZERO,
+            expand_by_padding: spec.expand_by_padding,
             cursor_zones: Vec::new(),
             focused: false,
             hidden: false,
@@ -53,7 +47,12 @@ impl WindowManager {
             ignore_unmap,
         };
 
-        mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+        mc.rebuild_decorations(
+            &self.wm,
+            &self.lua_engine,
+            &self.theme,
+            &mut self.scratch_buf,
+        );
 
         self.clients.insert(client, mc);
         self.order.push(client);
@@ -73,6 +72,10 @@ impl WindowManager {
                     self.flush_lua_commands();
                 }
             }
+        }
+
+        if let Some(mc) = self.clients.get_mut(&client) {
+            mc.expand_by_padding = false;
         }
 
         self.focus_window(client);
