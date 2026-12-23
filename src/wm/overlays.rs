@@ -1,0 +1,127 @@
+//! Всплывающие контекстные меню (`PopupMenu`) и диалоговые окна Lua-виджетов.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use mlua::RegistryKey;
+use nstk::color::Color;
+use nstk::field::{Field, Invalidate};
+use nstk::geometry::Rect;
+use nstk::popup_menu::{PopupMenu, PopupMenuItem, PopupStyle};
+use nstk::x11::window::WindowType;
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
+
+use crate::lua::PopupItemSpec;
+
+use super::WindowManager;
+
+impl WindowManager {
+    pub fn clear_popup_keys(&mut self) {
+        for k in self.popup_keys.drain(..) {
+            let _ = self.lua_engine.lua.remove_registry_value(k);
+        }
+    }
+
+    pub fn open_popup_menu(&mut self, x: i32, y: i32, specs: Vec<PopupItemSpec>) {
+        if let Some(mut old) = self.active_popup.take() {
+            old.close();
+        }
+        self.clear_popup_keys();
+        *self.popup_fired_key.borrow_mut() = None;
+
+        let mut items = Vec::with_capacity(specs.len());
+        for spec in specs {
+            if spec.is_separator {
+                items.push(PopupMenuItem::separator());
+                continue;
+            }
+            let fired_cell = Rc::clone(&self.popup_fired_key);
+            let key_slot = Rc::new(RefCell::new(spec.on_click));
+            let mut item = PopupMenuItem::new(spec.label, move || {
+                if let Some(k) = key_slot.borrow_mut().take() {
+                    *fired_cell.borrow_mut() = Some(k);
+                }
+            });
+            if let Some(sc) = spec.shortcut {
+                item = item.with_shortcut(sc);
+            }
+            items.push(item);
+        }
+
+        let style = PopupStyle {
+            window_radius: (6, 6, 6, 6),
+            item_radius: (4, 4, 4, 4),
+            ..Default::default()
+        };
+        let mut menu = PopupMenu::new(items)
+            .with_width(220)
+            .with_item_size(30, 4)
+            .with_style(style);
+
+        let screen_rect = Rect::new(0, 0, self.wm.screen_w, self.wm.screen_h);
+        if menu.open(Rc::clone(&self.x11_tk), x, y, screen_rect).is_ok() {
+            self.active_popup = Some(menu);
+        }
+    }
+
+    pub fn open_lua_dialog(&mut self, name: String, key: RegistryKey) {
+        if let Some(old) = self.dialogs.remove(&name) {
+            let _ = old.hide();
+        }
+        let mut dlg = match Field::window_with_type(
+            Rc::clone(&self.x11_tk),
+            WindowType::PopupMenu,
+            false,
+            0,
+            0,
+            380,
+            300,
+        ) {
+            Ok(f) => f,
+            Err(_) => return,
+        };
+        dlg.set_bg(Some(Color::rgb(0x24, 0x26, 0x30)));
+        dlg.set_border(Some(Color::rgb(0x55, 0x5A, 0x6E)));
+        dlg.set_border_width(1);
+        dlg.set_border_radius(6);
+
+        let Some((sx, sy, dw, dh)) = self
+            .lua_engine
+            .build_dialog_from_key(key, 380, 300, &mut dlg)
+        else {
+            return;
+        };
+
+        let dx = if sx >= 0 {
+            sx
+        } else {
+            self.workarea.x + (self.workarea.w - dw).max(0) / 2
+        };
+        let dy = if sy >= 0 {
+            sy
+        } else {
+            self.workarea.y + (self.workarea.h - dh).max(0) / 2
+        };
+
+        dlg.set_position(dx, dy);
+        dlg.set_size(dw, dh);
+        let _ = dlg.apply_geometry();
+        let _ = dlg.show();
+
+        if let Some(did) = dlg.window_id() {
+            let _ = self.wm.conn.configure_window(
+                did,
+                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+            );
+            let _ = self.wm.conn.flush();
+        }
+
+        dlg.layout(Rect::new(0, 0, dw, dh));
+        dlg.invalidate(Invalidate::Recursive);
+        dlg.render(&self.theme);
+        dlg.clear_dirty();
+
+        self.dialogs.insert(name, dlg);
+    }
+}

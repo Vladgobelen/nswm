@@ -1,17 +1,15 @@
 //! Работа с `/proc`: определение пути к бинарнику и типа приложения.
-//!
-//! - Нативные приложения: `readlink /proc/<pid>/exe`.
-//! - Wine/Proton: `/proc/<pid>/exe` указывает на `wine`/`wine64-preloader`,
-//!   а реальный `.exe` виден только в `/proc/<pid>/maps` (самый большой маппинг).
-//! - Flatpak: `/proc/<pid>/exe` указывает на `bwrap`.
-//!
-//! `proc_exe` возвращает путь и `BinaryKind`. Если что-то пошло не так —
-//! (`None`, `BinaryKind::Unknown`), вызывающий код делает fallback на `WM_CLASS`.
 
 use std::fs;
 use std::io::Read;
 
-use crate::window::BinaryKind;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryKind {
+    Native,
+    Wine,
+    Flatpak,
+    Unknown,
+}
 
 /// Определить путь к бинарнику по pid.
 pub fn resolve_exe(pid: u32) -> (String, BinaryKind) {
@@ -23,7 +21,6 @@ pub fn resolve_exe(pid: u32) -> (String, BinaryKind) {
 
     let base = exe_path.rsplit('/').next().unwrap_or("");
 
-    // Wine / Proton: exe → wine, wine64, wine-preloader, wine64-preloader.
     if matches!(
         base,
         "wine" | "wine64" | "wine-preloader" | "wine64-preloader"
@@ -31,21 +28,139 @@ pub fn resolve_exe(pid: u32) -> (String, BinaryKind) {
         if let Some(w) = wine_exe_from_maps(pid) {
             return (w, BinaryKind::Wine);
         }
-        // Не нашли .exe в maps — возвращаем как есть.
         return (exe_path, BinaryKind::Wine);
     }
 
-    // Flatpak: exe → bwrap. Реальный путь внутри песочницы — сложнее,
-    // для прототипа возвращаем bwrap.
     if base == "bwrap" {
         return (exe_path, BinaryKind::Flatpak);
+    }
+
+    if exe_path.starts_with("/tmp/.mount_") {
+        if let Some(appimage) = resolve_appimage(pid, &exe_path) {
+            return (appimage, BinaryKind::Native);
+        }
     }
 
     (exe_path, BinaryKind::Native)
 }
 
-/// Для Wine: найти самый большой `.exe`-маппинг в `/proc/<pid>/maps`.
-/// Это и есть основной бинарник игры/приложения.
+fn resolve_appimage(pid: u32, exe_path: &str) -> Option<String> {
+    if let Some(path) = appimage_from_environ(pid) {
+        return Some(path);
+    }
+
+    let mount_dir = mount_root(exe_path)?;
+    find_appimage_fuse_daemon(mount_dir)
+}
+
+/// Выделить корень точки монтирования `/tmp/.mount_XXXXXX` из полного пути.
+fn mount_root(exe_path: &str) -> Option<&str> {
+    let rest = exe_path.strip_prefix("/tmp/.mount_")?;
+    let end = rest.find('/')?;
+    Some(&exe_path[.."/tmp/.mount_".len() + end])
+}
+
+fn appimage_from_environ(pid: u32) -> Option<String> {
+    let bytes = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let mut argv0 = None;
+    let mut owd = None;
+
+    for entry in bytes.split(|&b| b == 0) {
+        if let Some(val) = entry.strip_prefix(b"APPIMAGE=") {
+            let s = String::from_utf8_lossy(val).trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        } else if let Some(val) = entry.strip_prefix(b"ARGV0=") {
+            let s = String::from_utf8_lossy(val).trim().to_string();
+            if !s.is_empty() {
+                argv0 = Some(s);
+            }
+        } else if let Some(val) = entry.strip_prefix(b"OWD=") {
+            let s = String::from_utf8_lossy(val).trim().to_string();
+            if !s.is_empty() {
+                owd = Some(s);
+            }
+        }
+    }
+
+    if let Some(a0) = argv0 {
+        if a0.starts_with('/') && a0.to_lowercase().ends_with(".appimage") {
+            return Some(a0);
+        }
+        if let Some(dir) = owd {
+            let joined = format!(
+                "{}/{}",
+                dir.trim_end_matches('/'),
+                a0.trim_start_matches("./")
+            );
+            if joined.to_lowercase().ends_with(".appimage") && fs::metadata(&joined).is_ok() {
+                return Some(joined);
+            }
+        }
+    }
+
+    None
+}
+
+/// Найти FUSE-демон AppImage в `/proc`, который держит открытым файл/каталог
+/// внутри `mount_dir` или сам `.AppImage` файл, и вернуть его путь из `cmdline`.
+fn find_appimage_fuse_daemon(mount_dir: &str) -> Option<String> {
+    let proc_dir = fs::read_dir("/proc").ok()?;
+
+    for entry in proc_dir.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(cand_pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+
+        let Ok(cmd_bytes) = fs::read(format!("/proc/{cand_pid}/cmdline")) else {
+            continue;
+        };
+        let Some(first_arg) = cmd_bytes.split(|&b| b == 0).next() else {
+            continue;
+        };
+        let cmd_path = String::from_utf8_lossy(first_arg).trim().to_string();
+        if cmd_path.is_empty()
+            || cmd_path.starts_with("/tmp/.mount_")
+            || !cmd_path.to_lowercase().ends_with(".appimage")
+        {
+            continue;
+        }
+
+        if let Ok(fds) = fs::read_dir(format!("/proc/{cand_pid}/fd")) {
+            for fd in fds.flatten() {
+                if let Ok(target) = fs::read_link(fd.path()) {
+                    let t = target.to_string_lossy();
+                    if t.starts_with(mount_dir) || t == cmd_path {
+                        return Some(cmd_path);
+                    }
+                }
+            }
+        }
+
+        if let Some(stem) = std::path::Path::new(&cmd_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+        {
+            let short_prefix: String = stem.chars().take(6).collect();
+            if !short_prefix.is_empty()
+                && mount_dir.starts_with(&format!("/tmp/.mount_{short_prefix}"))
+            {
+                return Some(cmd_path);
+            }
+        }
+    }
+
+    None
+}
+
 fn wine_exe_from_maps(pid: u32) -> Option<String> {
     let maps_path = format!("/proc/{pid}/maps");
     let mut f = fs::File::open(&maps_path).ok()?;
@@ -55,7 +170,6 @@ fn wine_exe_from_maps(pid: u32) -> Option<String> {
     let mut best: Option<(u64, String)> = None;
 
     for line in content.lines() {
-        // Формат: "addr-addr perms offset dev inode pathname"
         let mut it = line.split_whitespace();
         let range = it.next()?;
         let _perms = it.next();
@@ -64,7 +178,7 @@ fn wine_exe_from_maps(pid: u32) -> Option<String> {
         let _inode = it.next();
         let path = match it.next() {
             Some(p) => p,
-            None => continue, // анонимный маппинг
+            None => continue,
         };
 
         if !path.to_lowercase().ends_with(".exe") {
@@ -83,18 +197,4 @@ fn wine_exe_from_maps(pid: u32) -> Option<String> {
     }
 
     best.map(|(_, p)| p)
-}
-
-/// Прочитать `cmdline` процесса (аргументы через `\0`).
-/// Пока не используется, но пригодится, если два окна одного `exe_path`
-/// нужно различить по аргументам (например, два клиента WoW из одной папки).
-#[allow(dead_code)]
-pub fn proc_cmdline(pid: u32) -> Option<Vec<String>> {
-    let s = fs::read_to_string(format!("/proc/{pid}/cmdline")).ok()?;
-    let args: Vec<String> = s
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string())
-        .collect();
-    if args.is_empty() { None } else { Some(args) }
 }

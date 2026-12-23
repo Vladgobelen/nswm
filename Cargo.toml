@@ -1,8 +1,18 @@
 [package]
 name = "nswm"
-version = "0.1.0"
+version = "0.3.0"
 edition = "2024"
 
 [dependencies]
+nstk = { path = "../nstk" }
 nix = { version = "0.31.3", features = ["poll"] }
 x11rb = { version = "0.14.0", features = ["allow-unsafe-code"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+mlua = { version = "0.10.3", features = ["lua54", "vendored"] }
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

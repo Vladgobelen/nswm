@@ -1,136 +1,122 @@
-mod ipc;
+//! nswm — минимальный репарентинг-WM для NSDE на базе nstk и Lua-виджетов.
+
+mod lua;
 mod proc;
-mod protocol;
-mod window;
+mod store;
+mod wm;
 mod x11;
 
 use std::os::fd::{AsRawFd, BorrowedFd};
-use std::time::Duration;
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
+use nstk::color::Color;
+use nstk::field::{Field, Theme};
+use nstk::font::Font;
+use nstk::x11::window::WindowType;
+use nstk::x11::X11Backend;
+use x11rb::connection::Connection;
 
-use crate::ipc::{IpcServer, SOCKET_PATH};
-use crate::protocol::encode_windows;
-use crate::window::WindowInfo;
-use crate::x11::X11;
+use lua::LuaWidgetEngine;
+use wm::WindowManager;
+use x11::X11Wm;
+
+static RUNNING: AtomicBool = AtomicBool::new(true);
+
+extern "C" fn handle_signal(_sig: libc::c_int) {
+    RUNNING.store(false, Ordering::SeqCst);
+}
 
 fn main() {
+    unsafe {
+        libc::signal(libc::SIGINT, handle_signal as *const () as libc::sighandler_t);
+        libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
+    }
+
     if let Err(e) = run() {
         eprintln!("nswm: fatal error: {e}");
         std::process::exit(1);
     }
 }
 
+fn load_theme() -> Result<Theme, Box<dyn std::error::Error>> {
+    let candidates = [
+        "/usr/share/fonts/corefonts/verdana.ttf",
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ];
+    let mut font = None;
+    for path in candidates {
+        if let Ok(f) = Font::load(path) {
+            font = Some(f);
+            break;
+        }
+    }
+    let font = font.ok_or("No suitable TTF font found for nswm titlebars")?;
+    Ok(Theme {
+        bg: Color::rgb(0x24, 0x24, 0x2C),
+        fg: Color::WHITE,
+        font,
+        font_size: 12.0,
+    })
+}
+
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("[nswm] starting");
 
-    // 1. Подключаемся к X11 (читаем EWMH-свойства).
-    let x11 = X11::connect()?;
-    eprintln!("[nswm] connected to X11, root=0x{:x}", x11.root);
+    let wm_x11 = X11Wm::connect()?;
+    let tk_x11 = Rc::new(X11Backend::new()?);
+    let theme = load_theme()?;
 
-    // 2. Поднимаем Unix-сокет для панели.
-    let mut server = IpcServer::bind(SOCKET_PATH)?;
-    eprintln!("[nswm] listening on {}", SOCKET_PATH);
+    let wm_check = Field::window_with_type(
+        Rc::clone(&tk_x11),
+        WindowType::Normal,
+        false,
+        -10,
+        -10,
+        1,
+        1,
+    )?;
+    if let Some(check_id) = wm_check.window_id() {
+        wm_x11.init_ewmh(check_id)?;
+    }
 
-    // 3. Первый снимок — как только кто-то подключится, ему уйдёт актуальное.
-    let mut prev_windows: Vec<WindowInfo> = Vec::new();
-    let mut has_prev = false;
+    let workarea = wm_x11.compute_workarea();
+    let lua_engine = LuaWidgetEngine::new(workarea, (wm_x11.screen_w, wm_x11.screen_h))?;
 
-    let x11_fd = x11.conn.stream().as_raw_fd();
-    let listener_fd = server_listener_fd(&server);
+    let mut manager = WindowManager::new(wm_x11, Rc::clone(&tk_x11), theme, lua_engine);
+    manager.manage_existing_windows();
 
-    loop {
-        // Собираем fd-ы для poll.
-        // x11_fd — ждём события X11.
-        // listener_fd — ждём новых клиентов.
-        let borrowed_x11 = unsafe { BorrowedFd::borrow_raw(x11_fd) };
-        let borrowed_listener = unsafe { BorrowedFd::borrow_raw(listener_fd) };
+    let wm_fd = manager.wm.conn.stream().as_raw_fd();
+    let tk_fd = tk_x11.as_raw_fd();
 
+    while RUNNING.load(Ordering::SeqCst) {
         let mut fds = [
-            PollFd::new(borrowed_x11, PollFlags::POLLIN),
-            PollFd::new(borrowed_listener, PollFlags::POLLIN),
+            PollFd::new(unsafe { BorrowedFd::borrow_raw(wm_fd) }, PollFlags::POLLIN),
+            PollFd::new(unsafe { BorrowedFd::borrow_raw(tk_fd) }, PollFlags::POLLIN),
         ];
 
-        // Ждём бесконечно (None), пока не придёт событие.
-        // Если нужно таймаут — заменить на PollTimeout::try_from(Duration).
-        let timeout = PollTimeout::NONE;
-
-        match poll(&mut fds, timeout) {
-            Ok(0) => continue, // таймаут (сейчас не бывает, но пусть будет)
+        match poll(&mut fds, PollTimeout::from(200u16)) {
             Ok(_) => {}
             Err(nix::errno::Errno::EINTR) => continue,
             Err(e) => return Err(format!("poll failed: {e}").into()),
         }
 
-        // 1. Новые подключения?
-        if fds[1].revents().contains(PollFlags::POLLIN) {
-            server.accept_pending();
-            // Новичку сразу шлём текущий снимок.
-            if has_prev {
-                let msg = encode_windows(&prev_windows);
-                server.broadcast(&msg);
-            }
+        loop {
+            let ev = match manager.wm.conn.poll_for_event() {
+                Ok(Some(ev)) => ev,
+                Ok(None) => break,
+                Err(e) => return Err(format!("x11 poll_for_event: {e}").into()),
+            };
+            manager.handle_event(ev);
         }
 
-        // 2. События X11?
-        if fds[0].revents().contains(PollFlags::POLLIN) {
-            // Читаем все ожидающие события.
-            loop {
-                let ev = match x11.conn.poll_for_event() {
-                    Ok(Some(ev)) => ev,
-                    Ok(None) => break,
-                    Err(e) => return Err(format!("x11 poll_for_event: {e}").into()),
-                };
-
-                // Нас интересуют только PropertyNotify на корневом окне
-                // с атомами _NET_CLIENT_LIST или _NET_ACTIVE_WINDOW.
-                if let x11rb::protocol::Event::PropertyNotify(e) = ev {
-                    if e.window == x11.root
-                        && (e.atom == x11.atoms.net_client_list
-                            || e.atom == x11.atoms.net_active_window)
-                    {
-                        let wins = x11.build_windows();
-                        if has_prev && !windows_changed(&prev_windows, &wins) {
-                            // Ничего не изменилось (например, _NET_ACTIVE_WINDOW
-                            // указал на то же окно) — не спамим.
-                            continue;
-                        }
-                        prev_windows = wins;
-                        has_prev = true;
-
-                        if server.clients_count() > 0 {
-                            let msg = encode_windows(&prev_windows);
-                            server.broadcast(&msg);
-                        }
-                    }
-                }
-            }
+        while let Ok(Some(ev)) = tk_x11.poll_event() {
+            manager.handle_event(ev);
         }
     }
-}
 
-/// Получить fd слушателя из `IpcServer`. `IpcServer::listener` приватный,
-/// поэтому берём через `AsRawFd` на самом сервере.
-fn server_listener_fd(server: &IpcServer) -> std::os::fd::RawFd {
-    server.as_raw_fd()
-}
-
-/// Сравнить два снимка окон. Возвращает `true`, если что-то изменилось
-/// (набор id, активное окно, свёрнутость, заголовок, class, exe_path).
-fn windows_changed(a: &[WindowInfo], b: &[WindowInfo]) -> bool {
-    if a.len() != b.len() {
-        return true;
-    }
-    for (x, y) in a.iter().zip(b.iter()) {
-        if x.id != y.id
-            || x.is_active != y.is_active
-            || x.is_hidden != y.is_hidden
-            || x.title != y.title
-            || x.class != y.class
-            || x.exe_path != y.exe_path
-        {
-            return true;
-        }
-    }
-    false
+    eprintln!("[nswm] shutting down cleanly, restoring windows...");
+    Ok(())
 }

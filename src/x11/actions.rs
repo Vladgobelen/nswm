@@ -1,0 +1,112 @@
+//! Действия WM над клиентскими окнами.
+
+use x11rb::connection::Connection;
+use x11rb::protocol::xproto::{
+    AtomEnum, ClientMessageData, ClientMessageEvent, ConnectionExt as _, EventMask, InputFocus,
+    PropMode, Window,
+};
+use x11rb::wrapper::ConnectionExt as _;
+
+use super::X11Wm;
+
+impl X11Wm {
+    pub fn focus_client(&self, win: Window) {
+        let _ = self
+            .conn
+            .set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
+
+        let protocols = self.prop_atoms(win, self.atoms.wm_protocols);
+        if protocols.contains(&self.atoms.wm_take_focus) {
+            let ev = ClientMessageEvent {
+                response_type: x11rb::protocol::xproto::CLIENT_MESSAGE_EVENT,
+                format: 32,
+                sequence: 0,
+                window: win,
+                type_: self.atoms.wm_protocols,
+                data: ClientMessageData::from([
+                    self.atoms.wm_take_focus,
+                    x11rb::CURRENT_TIME,
+                    0,
+                    0,
+                    0,
+                ]),
+            };
+            let _ = self.conn.send_event(false, win, EventMask::NO_EVENT, ev);
+        }
+
+        self.update_active_window(win);
+        let _ = self.conn.flush();
+    }
+
+    pub fn set_client_wm_state(&self, win: Window, state: u32) {
+        let _ = self.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            self.atoms.wm_state,
+            self.atoms.wm_state,
+            &[state, x11rb::NONE],
+        );
+        let _ = self.conn.flush();
+    }
+
+    pub fn update_client_net_state(
+        &self,
+        win: Window,
+        focused: bool,
+        hidden: bool,
+        maximized: bool,
+        fullscreen: bool,
+        above: bool,
+    ) {
+        let mut atoms = Vec::with_capacity(6);
+        if focused {
+            atoms.push(self.atoms.net_wm_state_focused);
+        }
+        if hidden {
+            atoms.push(self.atoms.net_wm_state_hidden);
+        }
+        if maximized {
+            atoms.push(self.atoms.net_wm_state_maximized_vert);
+            atoms.push(self.atoms.net_wm_state_maximized_horz);
+        }
+        if fullscreen {
+            atoms.push(self.atoms.net_wm_state_fullscreen);
+        }
+        if above {
+            atoms.push(self.atoms.net_wm_state_above);
+        }
+        let _ = self.conn.change_property32(
+            PropMode::REPLACE,
+            win,
+            self.atoms.net_wm_state,
+            AtomEnum::ATOM,
+            &atoms,
+        );
+        let _ = self.conn.flush();
+    }
+
+    pub fn close_client(&self, win: Window) {
+        let protocols = self.prop_atoms(win, self.atoms.wm_protocols);
+        if protocols.contains(&self.atoms.wm_delete_window) {
+            let ev = ClientMessageEvent {
+                response_type: x11rb::protocol::xproto::CLIENT_MESSAGE_EVENT,
+                format: 32,
+                sequence: 0,
+                window: win,
+                type_: self.atoms.wm_protocols,
+                data: ClientMessageData::from([
+                    self.atoms.wm_delete_window,
+                    x11rb::CURRENT_TIME,
+                    0,
+                    0,
+                    0,
+                ]),
+            };
+            let _ = self.conn.send_event(false, win, EventMask::NO_EVENT, ev);
+            let _ = self.conn.flush();
+        } else {
+            let _ = self.conn.kill_client(win);
+            let _ = self.conn.flush();
+        }
+    }
+}
