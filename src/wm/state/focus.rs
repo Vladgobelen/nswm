@@ -16,9 +16,21 @@ impl WindowManager {
             .ok()
             .and_then(|c| c.reply().ok())
         {
-            for w in tree.children {
+            for &w in &tree.children {
                 let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
                 if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
+                    let _ = self.wm.conn.configure_window(
+                        w,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+            }
+            for &w in &tree.children {
+                let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
+                if types.contains(&self.wm.atoms.net_wm_window_type_tooltip)
+                    || types.contains(&self.wm.atoms.net_wm_window_type_popup_menu)
+                    || types.contains(&self.wm.atoms.net_wm_window_type_dropdown_menu)
+                {
                     let _ = self.wm.conn.configure_window(
                         w,
                         &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),

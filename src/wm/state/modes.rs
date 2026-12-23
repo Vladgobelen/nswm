@@ -89,6 +89,7 @@ impl WindowManager {
                 mc.frame_win,
                 &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
             );
+            self.raise_docks();
             let _ = self.wm.conn.flush();
         }
         self.wm
