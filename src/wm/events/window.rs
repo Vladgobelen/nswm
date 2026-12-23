@@ -24,12 +24,14 @@ impl WindowManager {
             return;
         }
         if !mc.hidden {
+            eprintln!("[wm-msg] UnmapNotify -> unmanage win=0x{:x} class='{}'", e.window, mc.class);
             self.unmanage_window(e.window, false);
         }
     }
 
     pub(super) fn on_destroy_notify(&mut self, e: DestroyNotifyEvent) {
         if self.clients.contains_key(&e.window) {
+            eprintln!("[wm-msg] DestroyNotify -> unmanage win=0x{:x}", e.window);
             self.unmanage_window(e.window, true);
         }
     }
@@ -166,11 +168,14 @@ impl WindowManager {
 
     pub(super) fn on_client_message(&mut self, e: ClientMessageEvent) {
         if e.type_ == self.wm.atoms.net_active_window {
+            eprintln!("[wm-msg] ClientMessage _NET_ACTIVE_WINDOW win=0x{:x} managed={}", e.window, self.clients.contains_key(&e.window));
             self.focus_window(e.window);
         } else if e.type_ == self.wm.atoms.net_close_window {
+            eprintln!("[wm-msg] ClientMessage _NET_CLOSE_WINDOW win=0x{:x}", e.window);
             self.wm.close_client(e.window);
         } else if e.type_ == self.wm.atoms.wm_change_state {
             let data = e.data.as_data32();
+            eprintln!("[wm-msg] ClientMessage WM_CHANGE_STATE win=0x{:x} data0={}", e.window, data[0]);
             if data[0] == 3 {
                 self.minimize_window(e.window);
             }

@@ -169,3 +169,21 @@ impl WindowManager {
         }
     }
 }
+
+impl WindowManager {
+    pub(super) fn on_leave_notify(&mut self, e: x11rb::protocol::xproto::LeaveNotifyEvent) {
+        if self.pointer_grabbed {
+            return;
+        }
+        if let Some(&client) = self.frame_to_client.get(&e.event) {
+            if let Some(mc) = self.clients.get_mut(&client) {
+                let fid = mc.frame_win;
+                self.wm.set_frame_cursor(fid, self.wm.cursors.normal);
+                if mc.container.handle_hover(-1, -1) {
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
+                }
+                let _ = self.wm.conn.flush();
+            }
+        }
+    }
+}

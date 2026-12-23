@@ -1160,7 +1160,130 @@ pub fn resolve_exe(pid: u32) -> (String, BinaryKind) {
         return (exe_path, BinaryKind::Flatpak);
     }
 
+    if exe_path.starts_with("/tmp/.mount_") {
+        if let Some(appimage) = resolve_appimage(pid, &exe_path) {
+            return (appimage, BinaryKind::Native);
+        }
+    }
+
     (exe_path, BinaryKind::Native)
+}
+
+fn resolve_appimage(pid: u32, exe_path: &str) -> Option<String> {
+    if let Some(path) = appimage_from_environ(pid) {
+        return Some(path);
+    }
+
+    let mount_dir = mount_root(exe_path)?;
+    find_appimage_fuse_daemon(mount_dir)
+}
+
+/// Выделить корень точки монтирования `/tmp/.mount_XXXXXX` из полного пути.
+fn mount_root(exe_path: &str) -> Option<&str> {
+    let rest = exe_path.strip_prefix("/tmp/.mount_")?;
+    let end = rest.find('/')?;
+    Some(&exe_path[.."/tmp/.mount_".len() + end])
+}
+
+fn appimage_from_environ(pid: u32) -> Option<String> {
+    let bytes = fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let mut argv0 = None;
+    let mut owd = None;
+
+    for entry in bytes.split(|&b| b == 0) {
+        if let Some(val) = entry.strip_prefix(b"APPIMAGE=") {
+            let s = String::from_utf8_lossy(val).trim().to_string();
+            if !s.is_empty() {
+                return Some(s);
+            }
+        } else if let Some(val) = entry.strip_prefix(b"ARGV0=") {
+            let s = String::from_utf8_lossy(val).trim().to_string();
+            if !s.is_empty() {
+                argv0 = Some(s);
+            }
+        } else if let Some(val) = entry.strip_prefix(b"OWD=") {
+            let s = String::from_utf8_lossy(val).trim().to_string();
+            if !s.is_empty() {
+                owd = Some(s);
+            }
+        }
+    }
+
+    if let Some(a0) = argv0 {
+        if a0.starts_with('/') && a0.to_lowercase().ends_with(".appimage") {
+            return Some(a0);
+        }
+        if let Some(dir) = owd {
+            let joined = format!(
+                "{}/{}",
+                dir.trim_end_matches('/'),
+                a0.trim_start_matches("./")
+            );
+            if joined.to_lowercase().ends_with(".appimage") && fs::metadata(&joined).is_ok() {
+                return Some(joined);
+            }
+        }
+    }
+
+    None
+}
+
+/// Найти FUSE-демон AppImage в `/proc`, который держит открытым файл/каталог
+/// внутри `mount_dir` или сам `.AppImage` файл, и вернуть его путь из `cmdline`.
+fn find_appimage_fuse_daemon(mount_dir: &str) -> Option<String> {
+    let proc_dir = fs::read_dir("/proc").ok()?;
+
+    for entry in proc_dir.flatten() {
+        let name = entry.file_name();
+        let Some(pid_str) = name.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(cand_pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+
+        let Ok(cmd_bytes) = fs::read(format!("/proc/{cand_pid}/cmdline")) else {
+            continue;
+        };
+        let Some(first_arg) = cmd_bytes.split(|&b| b == 0).next() else {
+            continue;
+        };
+        let cmd_path = String::from_utf8_lossy(first_arg).trim().to_string();
+        if cmd_path.is_empty()
+            || cmd_path.starts_with("/tmp/.mount_")
+            || !cmd_path.to_lowercase().ends_with(".appimage")
+        {
+            continue;
+        }
+
+        if let Ok(fds) = fs::read_dir(format!("/proc/{cand_pid}/fd")) {
+            for fd in fds.flatten() {
+                if let Ok(target) = fs::read_link(fd.path()) {
+                    let t = target.to_string_lossy();
+                    if t.starts_with(mount_dir) || t == cmd_path {
+                        return Some(cmd_path);
+                    }
+                }
+            }
+        }
+
+        if let Some(stem) = std::path::Path::new(&cmd_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+        {
+            let short_prefix: String = stem.chars().take(6).collect();
+            if !short_prefix.is_empty()
+                && mount_dir.starts_with(&format!("/tmp/.mount_{short_prefix}"))
+            {
+                return Some(cmd_path);
+            }
+        }
+    }
+
+    None
 }
 
 fn wine_exe_from_maps(pid: u32) -> Option<String> {
@@ -1317,7 +1440,7 @@ fn config_path() -> PathBuf {
 
 === FILE: src/wm/client.rs ===
 ```
-//! Клиентское окно в WM: состояние, рендеринг буфера рамки и сборка декораций из Lua.
+//! Клиентское окно в WM: состояние, полосный рендеринг рамки и сборка декораций из Lua.
 
 use nstk::buffer::PixelBuffer;
 use nstk::field::{Field, Invalidate, Theme};
@@ -1332,7 +1455,6 @@ pub struct ManagedClient {
     pub frame_win: Window,
     pub frame_gc: Gcontext,
     pub frame_depth: u8,
-    pub frame_buf: PixelBuffer,
     pub container: Field,
     pub app_key: String,
     pub class: String,
@@ -1341,6 +1463,7 @@ pub struct ManagedClient {
     pub rect: Rect,
     pub normal_rect: Rect,
     pub padding: Padding,
+    pub expand_by_padding: bool,
     pub cursor_zones: Vec<(Rect, String)>,
     pub focused: bool,
     pub hidden: bool,
@@ -1372,33 +1495,72 @@ impl ManagedClient {
         }
     }
 
-    pub fn render_frame(&mut self, wm: &X11Wm, theme: &Theme) {
-        let w = self.rect.w.max(1) as u32;
-        let h = self.rect.h.max(1) as u32;
-        if self.frame_buf.width != w || self.frame_buf.height != h {
-            self.frame_buf = PixelBuffer::new(w, h);
+    pub fn render_frame(&mut self, wm: &X11Wm, theme: &Theme, scratch_buf: &mut PixelBuffer) {
+        if self.fullscreen || self.borderless {
+            self.container.clear_dirty();
+            return;
         }
 
-        let hole = if self.fullscreen || self.borderless {
-            Some(Rect::new(0, 0, self.rect.w, self.rect.h))
-        } else {
-            let cw = (self.rect.w - self.padding.left - self.padding.right).max(0);
-            let ch = (self.rect.h - self.padding.top - self.padding.bottom).max(0);
-            Some(Rect::new(self.padding.left, self.padding.top, cw, ch))
+        let w = self.rect.w;
+        let h = self.rect.h;
+        if w <= 0 || h <= 0 {
+            self.container.clear_dirty();
+            return;
+        }
+
+        let hx0 = self.padding.left.clamp(0, w);
+        let hy0 = self.padding.top.clamp(0, h);
+        let hx1 = (w - self.padding.right).clamp(hx0, w);
+        let hy1 = (h - self.padding.bottom).clamp(hy0, h);
+
+        let mut render_band = |bx: i32, by: i32, bw: i32, bh: i32| {
+            if bw <= 0 || bh <= 0 {
+                return;
+            }
+            let uw = bw as u32;
+            let uh = bh as u32;
+            let needed = (uw * uh) as usize;
+            scratch_buf.width = uw;
+            scratch_buf.height = uh;
+            if scratch_buf.data.len() < needed {
+                scratch_buf.data.resize(needed, 0);
+            } else {
+                scratch_buf.data[..needed].fill(0);
+            }
+
+            self.container.draw_into(scratch_buf, -bx, -by, 1.0, theme);
+            wm.present_band_buffer(
+                self.frame_win,
+                self.frame_gc,
+                self.frame_depth,
+                bx,
+                by,
+                uw,
+                uh,
+                scratch_buf,
+            );
         };
 
-        self.container.draw_into(&mut self.frame_buf, 0, 0, 1.0, theme);
+        // 1. Верхняя полоса (заголовок + верхняя граница)
+        render_band(0, 0, w, hy0);
+        // 2. Нижняя полоса
+        render_band(0, hy1, w, h - hy1);
+        // 3. Левая полоса
+        render_band(0, hy0, hx0, hy1 - hy0);
+        // 4. Правая полоса
+        render_band(hx1, hy0, w - hx1, hy1 - hy0);
+
+        wm.flush();
         self.container.clear_dirty();
-        wm.present_frame_buffer(
-            self.frame_win,
-            self.frame_gc,
-            self.frame_depth,
-            &self.frame_buf,
-            hole,
-        );
     }
 
-    pub fn rebuild_decorations(&mut self, wm: &X11Wm, lua: &LuaWidgetEngine, theme: &Theme) {
+    pub fn rebuild_decorations(
+        &mut self,
+        wm: &X11Wm,
+        lua: &LuaWidgetEngine,
+        theme: &Theme,
+        scratch_buf: &mut PixelBuffer,
+    ) {
         self.container.clear_children();
         self.cursor_zones.clear();
         self.container.set_position(0, 0);
@@ -1409,7 +1571,7 @@ impl ManagedClient {
         }
         self.container.layout(Rect::new(0, 0, self.rect.w, self.rect.h));
         self.container.invalidate(Invalidate::Recursive);
-        self.render_frame(wm, theme);
+        self.render_frame(wm, theme, scratch_buf);
     }
 }
 
@@ -1519,7 +1681,12 @@ impl WindowManager {
                     }
                     WmCommand::RefreshDecorations(id) => {
                         if let Some(mc) = self.clients.get_mut(&id) {
-                            mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+                            mc.rebuild_decorations(
+                                &self.wm,
+                                &self.lua_engine,
+                                &self.theme,
+                                &mut self.scratch_buf,
+                            );
                         }
                     }
                     WmCommand::SetRuleBool(id, k, v) => self.set_rule_bool(id, &k, v),
@@ -1764,7 +1931,23 @@ impl WindowManager {
             e.event
         };
 
-        let Some(client) = self.resolve_client(hit_win) else {
+        let resolved = self.resolve_client(hit_win);
+        eprintln!(
+            "[wm-ptr] PRESS btn={} event=0x{:x} child=0x{:x} hit=0x{:x} resolved={:?} active={:?} grabbed={} root=({},{})",
+            e.detail,
+            e.event,
+            e.child,
+            hit_win,
+            resolved.map(|w| format!("0x{:x}", w)),
+            self.active.map(|w| format!("0x{:x}", w)),
+            self.pointer_grabbed,
+            rx,
+            ry,
+        );
+
+        let Some(client) = resolved else {
+            let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
+            let _ = self.wm.conn.flush();
             return;
         };
 
@@ -1791,6 +1974,10 @@ impl WindowManager {
             } else {
                 Allow::REPLAY_POINTER
             };
+            eprintln!(
+                "[wm-ptr]   focusing 0x{:x} in_padding={} allow_events={:?}",
+                client, in_padding, mode
+            );
             let _ = self.wm.conn.allow_events(mode, x11rb::CURRENT_TIME);
             let _ = self.wm.conn.flush();
             self.focus_window(client);
@@ -1805,7 +1992,7 @@ impl WindowManager {
                 let _ = mc.container.handle_press(lx, ly, e.detail);
                 let _ = mc.container.handle_click(lx, ly, e.detail);
                 if mc.container.is_dirty() {
-                    mc.render_frame(&self.wm, &self.theme);
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
             }
             self.flush_lua_commands();
@@ -1854,7 +2041,7 @@ impl WindowManager {
                 }
 
                 if mc.container.handle_hover(lx, ly) {
-                    mc.render_frame(&self.wm, &self.theme);
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
             }
 
@@ -1871,6 +2058,10 @@ impl WindowManager {
         self.lua_engine.update_cursor(rx, ry);
 
         if self.pointer_grabbed {
+            eprintln!(
+                "[wm-ptr] RELEASE while grabbed btn={} root=({},{})",
+                e.detail, rx, ry
+            );
             self.lua_engine.on_pointer_motion(rx, ry);
             self.lua_engine.on_pointer_release(rx, ry, e.detail);
             self.flush_lua_commands();
@@ -1882,7 +2073,7 @@ impl WindowManager {
                 mc.container
                     .handle_release(e.detail, rx, ry, Some(&self.theme));
                 if mc.container.is_dirty() {
-                    mc.render_frame(&self.wm, &self.theme);
+                    mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
             }
         }
@@ -1919,12 +2110,14 @@ impl WindowManager {
             return;
         }
         if !mc.hidden {
+            eprintln!("[wm-msg] UnmapNotify -> unmanage win=0x{:x} class='{}'", e.window, mc.class);
             self.unmanage_window(e.window, false);
         }
     }
 
     pub(super) fn on_destroy_notify(&mut self, e: DestroyNotifyEvent) {
         if self.clients.contains_key(&e.window) {
+            eprintln!("[wm-msg] DestroyNotify -> unmanage win=0x{:x}", e.window);
             self.unmanage_window(e.window, true);
         }
     }
@@ -2049,18 +2242,26 @@ impl WindowManager {
                 .or_else(|| self.wm.prop_string(e.window, self.wm.atoms.wm_name));
             if let (Some(t), Some(mc)) = (title, self.clients.get_mut(&e.window)) {
                 mc.title = t;
-                mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+                mc.rebuild_decorations(
+                    &self.wm,
+                    &self.lua_engine,
+                    &self.theme,
+                    &mut self.scratch_buf,
+                );
             }
         }
     }
 
     pub(super) fn on_client_message(&mut self, e: ClientMessageEvent) {
         if e.type_ == self.wm.atoms.net_active_window {
+            eprintln!("[wm-msg] ClientMessage _NET_ACTIVE_WINDOW win=0x{:x} managed={}", e.window, self.clients.contains_key(&e.window));
             self.focus_window(e.window);
         } else if e.type_ == self.wm.atoms.net_close_window {
+            eprintln!("[wm-msg] ClientMessage _NET_CLOSE_WINDOW win=0x{:x}", e.window);
             self.wm.close_client(e.window);
         } else if e.type_ == self.wm.atoms.wm_change_state {
             let data = e.data.as_data32();
+            eprintln!("[wm-msg] ClientMessage WM_CHANGE_STATE win=0x{:x} data0={}", e.window, data[0]);
             if data[0] == 3 {
                 self.minimize_window(e.window);
             }
@@ -2108,7 +2309,7 @@ impl WindowManager {
         if let Some(&client) = self.frame_to_client.get(&e.window) {
             if let Some(mc) = self.clients.get_mut(&client) {
                 mc.container.invalidate(Invalidate::Recursive);
-                mc.render_frame(&self.wm, &self.theme);
+                mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
             }
         }
     }
@@ -2171,7 +2372,6 @@ impl WindowManager {
 ```
 //! Регистрация `ManagedClient`, начальные режимы окна, Lua-хуки и выдача фокуса.
 
-use nstk::buffer::PixelBuffer;
 use nstk::color::Color;
 use nstk::field::Field;
 use x11rb::connection::Connection;
@@ -2195,17 +2395,11 @@ impl WindowManager {
         let mut container = Field::new(0, 0, normal_rect.w, normal_rect.h);
         container.set_bg(Some(Color::rgb(0x20, 0x20, 0x28)));
 
-        let frame_buf = PixelBuffer::new(
-            normal_rect.w.max(1) as u32,
-            normal_rect.h.max(1) as u32,
-        );
-
         let mut mc = ManagedClient {
             client,
             frame_win: frame.win,
             frame_gc: frame.gc,
             frame_depth: frame.depth,
-            frame_buf,
             container,
             app_key: spec.app_key,
             class: spec.class,
@@ -2214,6 +2408,7 @@ impl WindowManager {
             rect: normal_rect,
             normal_rect,
             padding: Padding::ZERO,
+            expand_by_padding: spec.expand_by_padding,
             cursor_zones: Vec::new(),
             focused: false,
             hidden: false,
@@ -2224,7 +2419,12 @@ impl WindowManager {
             ignore_unmap,
         };
 
-        mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+        mc.rebuild_decorations(
+            &self.wm,
+            &self.lua_engine,
+            &self.theme,
+            &mut self.scratch_buf,
+        );
 
         self.clients.insert(client, mc);
         self.order.push(client);
@@ -2244,6 +2444,10 @@ impl WindowManager {
                     self.flush_lua_commands();
                 }
             }
+        }
+
+        if let Some(mc) = self.clients.get_mut(&client) {
+            mc.expand_by_padding = false;
         }
 
         self.focus_window(client);
@@ -2375,6 +2579,11 @@ impl WindowManager {
         self.frame_to_client.remove(&mc.frame_win);
         self.order.retain(|&w| w != client);
 
+        // Сразу обновляем _NET_CLIENT_LIST и WM_STATE = 0 до перерисовки и смены фокуса,
+        // чтобы nsbridge и панель мгновенно убрали окно из таскбара.
+        self.wm.set_client_wm_state(client, 0);
+        self.wm.update_client_list(&self.order);
+
         if mc.normal_rect.w >= 200 && mc.normal_rect.h >= 120 {
             self.store.update_geometry(
                 &mc.app_key,
@@ -2403,7 +2612,6 @@ impl WindowManager {
                 mc.rect.y as i16,
             );
             let _ = self.wm.conn.change_save_set(SetMode::DELETE, client);
-            self.wm.set_client_wm_state(client, 0);
             let _ = self.wm.conn.change_window_attributes(
                 self.wm.root,
                 &ChangeWindowAttributesAux::new().event_mask(
@@ -2435,7 +2643,6 @@ impl WindowManager {
             }
         }
 
-        self.wm.update_client_list(&self.order);
         self.sync_lua_state();
         let _ = self.wm.conn.flush();
     }
@@ -2459,6 +2666,7 @@ pub(super) struct ClientSpec {
     pub exe_path: String,
     pub title: String,
     pub frame_rect: Rect,
+    pub expand_by_padding: bool,
     pub start_fs: bool,
     pub start_max: bool,
     pub start_borderless: bool,
@@ -2516,21 +2724,23 @@ impl WindowManager {
             && saved.as_ref().map(|r| r.maximized).unwrap_or(false);
         let start_borderless = saved.as_ref().map(|r| r.borderless).unwrap_or(false);
 
-        let pad_w = if is_existing && !start_borderless { 10 } else { 0 };
-        let pad_h = if is_existing && !start_borderless { 38 } else { 0 };
+        let mut fw = (geom.width as i32).max(200);
+        let mut fh = (geom.height as i32).max(120);
+        let mut has_saved_size = false;
 
-        let mut fw = (geom.width as i32 + pad_w).max(200);
-        let mut fh = (geom.height as i32 + pad_h).max(120);
         if let Some(ref r) = saved {
             if r.remember_geometry {
                 if let (Some(sw), Some(sh)) = (r.w, r.h) {
                     if sw >= 200 && sh >= 120 {
                         fw = sw;
                         fh = sh;
+                        has_saved_size = true;
                     }
                 }
             }
         }
+
+        let expand_by_padding = is_existing && !start_borderless && !has_saved_size;
 
         let (mut fx, mut fy) = if let Some(ref r) = saved {
             if r.remember_geometry {
@@ -2581,6 +2791,7 @@ impl WindowManager {
             exe_path,
             title,
             frame_rect: Rect::new(fx, fy, fw, fh),
+            expand_by_padding,
             start_fs,
             start_max,
             start_borderless,
@@ -2643,11 +2854,6 @@ impl WindowManager {
             .unwrap_or(false);
         let ignore_unmap = if was_viewable { 1 } else { 0 };
 
-        let init_pad_l = if spec.start_borderless { 0 } else { 5 };
-        let init_pad_t = if spec.start_borderless { 0 } else { 33 };
-        let init_cw = (r.w - if spec.start_borderless { 0 } else { 10 }).max(1) as u32;
-        let init_ch = (r.h - if spec.start_borderless { 0 } else { 38 }).max(1) as u32;
-
         // Временно отключаем SUBSTRUCTURE_NOTIFY на root на время reparent_window
         let _ = self.wm.conn.change_window_attributes(
             self.wm.root,
@@ -2662,16 +2868,16 @@ impl WindowManager {
         let _ = self.wm.conn.configure_window(
             client,
             &ConfigureWindowAux::new()
-                .x(init_pad_l)
-                .y(init_pad_t)
-                .width(init_cw)
-                .height(init_ch)
+                .x(0)
+                .y(0)
+                .width(r.w.max(1) as u32)
+                .height(r.h.max(1) as u32)
                 .border_width(0),
         );
         let _ = self
             .wm
             .conn
-            .reparent_window(client, frame.win, init_pad_l as i16, init_pad_t as i16);
+            .reparent_window(client, frame.win, 0, 0);
         let _ = self.wm.conn.map_window(client);
 
         // Возвращаем SUBSTRUCTURE_NOTIFY на root обратно
@@ -2793,6 +2999,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use mlua::RegistryKey;
+use nstk::buffer::PixelBuffer;
 use nstk::field::{Field, Theme};
 use nstk::geometry::Rect;
 use nstk::popup_menu::PopupMenu;
@@ -2808,6 +3015,7 @@ pub struct WindowManager {
     pub wm: X11Wm,
     pub x11_tk: Rc<X11Backend>,
     pub theme: Theme,
+    pub scratch_buf: PixelBuffer,
     pub store: WindowStore,
     pub lua_engine: LuaWidgetEngine,
     pub clients: HashMap<Window, ManagedClient>,
@@ -2833,10 +3041,12 @@ impl WindowManager {
         let store = WindowStore::load_default();
         let workarea = wm.compute_workarea();
         lua_engine.update_metrics(workarea, (wm.screen_w, wm.screen_h));
+        let init_w = wm.screen_w.max(1) as u32;
         Self {
             wm,
             x11_tk,
             theme,
+            scratch_buf: PixelBuffer::new(init_w, 32),
             store,
             lua_engine,
             clients: HashMap::new(),
@@ -2939,14 +3149,13 @@ impl Drop for WindowManager {
 ```
 //! Всплывающие контекстные меню (`PopupMenu`) и диалоговые окна Lua-виджетов.
 
-use std::cell::RefCell;
 use std::rc::Rc;
 
 use mlua::RegistryKey;
 use nstk::color::Color;
 use nstk::field::{Field, Invalidate};
 use nstk::geometry::Rect;
-use nstk::popup_menu::{PopupMenu, PopupMenuItem, PopupStyle};
+use nstk::popup_menu::{MenuActionKind, PopupMenu, PopupMenuItem, PopupStyle};
 use nstk::x11::window::WindowType;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
@@ -2970,33 +3179,48 @@ impl WindowManager {
         *self.popup_fired_key.borrow_mut() = None;
 
         let mut items = Vec::with_capacity(specs.len());
+        let mut key_slots: Vec<Option<RegistryKey>> = Vec::with_capacity(specs.len());
+
         for spec in specs {
             if spec.is_separator {
                 items.push(PopupMenuItem::separator());
                 continue;
             }
-            let fired_cell = Rc::clone(&self.popup_fired_key);
-            let key_slot = Rc::new(RefCell::new(spec.on_click));
-            let mut item = PopupMenuItem::new(spec.label, move || {
-                if let Some(k) = key_slot.borrow_mut().take() {
-                    *fired_cell.borrow_mut() = Some(k);
-                }
-            });
+            let idx = key_slots.len();
+            key_slots.push(spec.on_click);
+
+            let mut item = PopupMenuItem::new(
+                spec.label,
+                MenuActionKind::Run(idx.to_string()),
+            );
             if let Some(sc) = spec.shortcut {
                 item = item.with_shortcut(sc);
             }
             items.push(item);
         }
 
+        let fired_cell = Rc::clone(&self.popup_fired_key);
         let style = PopupStyle {
             window_radius: (6, 6, 6, 6),
             item_radius: (4, 4, 4, 4),
             ..Default::default()
         };
+
         let mut menu = PopupMenu::new(items)
             .with_width(220)
             .with_item_size(30, 4)
-            .with_style(style);
+            .with_style(style)
+            .with_executor(move |act| {
+                if let MenuActionKind::Run(idx_str) = act {
+                    if let Ok(idx) = idx_str.parse::<usize>() {
+                        if let Some(slot) = key_slots.get_mut(idx) {
+                            if let Some(k) = slot.take() {
+                                *fired_cell.borrow_mut() = Some(k);
+                            }
+                        }
+                    }
+                }
+            });
 
         let screen_rect = Rect::new(0, 0, self.wm.screen_w, self.wm.screen_h);
         if menu.open(Rc::clone(&self.x11_tk), x, y, screen_rect).is_ok() {
@@ -3079,10 +3303,43 @@ use x11rb::protocol::xproto::{
 use crate::wm::WindowManager;
 
 impl WindowManager {
-    pub fn focus_window(&mut self, client: Window) {
-        if !self.clients.contains_key(&client) {
-            return;
+    pub fn raise_docks(&self) {
+        if let Some(tree) = self
+            .wm
+            .conn
+            .query_tree(self.wm.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        {
+            for w in tree.children {
+                let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
+                if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
+                    let _ = self.wm.conn.configure_window(
+                        w,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+            }
         }
+    }
+
+    pub fn focus_window(&mut self, client: Window) {
+        let Some(info) = self.clients.get(&client).map(|c| (c.class.clone(), c.hidden, c.rect)) else {
+            eprintln!("[wm-focus] focus_window: client 0x{:x} NOT FOUND in clients", client);
+            return;
+        };
+
+        eprintln!(
+            "[wm-focus] focus_window win=0x{:x} class='{}' was_hidden={} rect=({},{},{}x{}) prev_active={:?}",
+            client,
+            info.0,
+            info.1,
+            info.2.x,
+            info.2.y,
+            info.2.w,
+            info.2.h,
+            self.active.map(|w| format!("0x{:x}", w))
+        );
 
         self.order.retain(|&w| w != client);
         self.order.push(client);
@@ -3108,7 +3365,12 @@ impl WindowManager {
                 if let Some(pmc) = self.clients.get_mut(&prev_win) {
                     pmc.focused = false;
                     self.wm.grab_frame_click(pmc.frame_win);
-                    pmc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+                    pmc.rebuild_decorations(
+                        &self.wm,
+                        &self.lua_engine,
+                        &self.theme,
+                        &mut self.scratch_buf,
+                    );
                     self.wm.update_client_net_state(
                         prev_win,
                         false,
@@ -3124,7 +3386,12 @@ impl WindowManager {
         if let Some(mc) = self.clients.get_mut(&client) {
             mc.focused = true;
             self.wm.ungrab_frame_click(mc.frame_win);
-            mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+            mc.rebuild_decorations(
+                &self.wm,
+                &self.lua_engine,
+                &self.theme,
+                &mut self.scratch_buf,
+            );
             self.wm.update_client_net_state(
                 client,
                 true,
@@ -3145,23 +3412,7 @@ impl WindowManager {
                     );
                 }
             }
-            if let Some(tree) = self
-                .wm
-                .conn
-                .query_tree(self.wm.root)
-                .ok()
-                .and_then(|c| c.reply().ok())
-            {
-                for w in tree.children {
-                    let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
-                    if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
-                        let _ = self.wm.conn.configure_window(
-                            w,
-                            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-                        );
-                    }
-                }
-            }
+            self.raise_docks();
         }
 
         self.wm.focus_client(client);
@@ -3188,8 +3439,13 @@ impl WindowManager {
 
     pub fn minimize_window(&mut self, client: Window) {
         let Some(mc) = self.clients.get_mut(&client) else {
+            eprintln!("[wm-focus] minimize_window: client 0x{:x} NOT FOUND", client);
             return;
         };
+        eprintln!(
+            "[wm-focus] minimize_window win=0x{:x} class='{}' already_hidden={}",
+            client, mc.class, mc.hidden
+        );
         if mc.hidden {
             return;
         }
@@ -3250,8 +3506,25 @@ impl WindowManager {
         if mc.padding == pad {
             return;
         }
+        let old_pad = mc.padding;
         mc.padding = pad;
-        let rect = mc.rect;
+
+        let mut rect = mc.rect;
+        if mc.expand_by_padding && !mc.maximized && !mc.fullscreen {
+            let dw = (pad.left + pad.right) - (old_pad.left + old_pad.right);
+            let dh = (pad.top + pad.bottom) - (old_pad.top + old_pad.bottom);
+            rect.w = (rect.w + dw).min(self.workarea.w);
+            rect.h = (rect.h + dh).min(self.workarea.h);
+            rect.x = rect.x.clamp(
+                self.workarea.x,
+                (self.workarea.x + self.workarea.w - rect.w).max(self.workarea.x),
+            );
+            rect.y = rect.y.clamp(
+                self.workarea.y,
+                (self.workarea.y + self.workarea.h - rect.h).max(self.workarea.y),
+            );
+        }
+
         self.apply_client_geometry_inner(client, rect, true);
     }
 
@@ -3313,7 +3586,12 @@ impl WindowManager {
                     .width(cw)
                     .height(ch),
             );
-            mc.rebuild_decorations(&self.wm, &self.lua_engine, &self.theme);
+            mc.rebuild_decorations(
+                &self.wm,
+                &self.lua_engine,
+                &self.theme,
+                &mut self.scratch_buf,
+            );
         }
         let _ = self.wm.conn.flush();
         self.sync_lua_state();
@@ -3905,61 +4183,40 @@ impl X11Wm {
             .change_window_attributes(win, &ChangeWindowAttributesAux::new().cursor(cursor));
     }
 
-    pub fn present_frame_buffer(
+    /// Отправить готовую полосу декораций напрямую в X11 без промежуточных аллокаций.
+    pub fn present_band_buffer(
         &self,
         win: Window,
         gc: Gcontext,
         depth: u8,
+        dst_x: i32,
+        dst_y: i32,
+        w: u32,
+        h: u32,
         buf: &PixelBuffer,
-        hole: Option<Rect>,
     ) {
-        let w = buf.width as i32;
-        let h = buf.height as i32;
-        if w <= 0 || h <= 0 {
+        let len = (w * h) as usize;
+        if w == 0 || h == 0 || buf.data.len() < len {
             return;
         }
+        let slice = &buf.data[..len];
+        let bytes: &[u8] =
+            unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, len * 4) };
+        let _ = self.conn.put_image(
+            ImageFormat::Z_PIXMAP,
+            win,
+            gc,
+            w as u16,
+            h as u16,
+            dst_x as i16,
+            dst_y as i16,
+            0,
+            depth,
+            bytes,
+        );
+    }
 
-        let send_band = |rx: i32, ry: i32, rw: i32, rh: i32| {
-            if rw <= 0 || rh <= 0 {
-                return;
-            }
-            let mut strip = vec![0u32; (rw * rh) as usize];
-            for row in 0..rh {
-                let src_off = ((ry + row) * w + rx) as usize;
-                let dst_off = (row * rw) as usize;
-                strip[dst_off..dst_off + rw as usize]
-                    .copy_from_slice(&buf.data[src_off..src_off + rw as usize]);
-            }
-            let bytes: &[u8] = unsafe {
-                std::slice::from_raw_parts(strip.as_ptr() as *const u8, strip.len() * 4)
-            };
-            let _ = self.conn.put_image(
-                ImageFormat::Z_PIXMAP,
-                win,
-                gc,
-                rw as u16,
-                rh as u16,
-                rx as i16,
-                ry as i16,
-                0,
-                depth,
-                bytes,
-            );
-        };
-
-        if let Some(hole) = hole {
-            let hx0 = hole.x.clamp(0, w);
-            let hy0 = hole.y.clamp(0, h);
-            let hx1 = hole.right().clamp(0, w);
-            let hy1 = hole.bottom().clamp(0, h);
-
-            send_band(0, 0, w, hy0);
-            send_band(0, hy1, w, h - hy1);
-            send_band(0, hy0, hx0, hy1 - hy0);
-            send_band(hx1, hy0, w - hx1, hy1 - hy0);
-        } else {
-            send_band(0, 0, w, h);
-        }
+    pub fn flush(&self) {
         let _ = self.conn.flush();
     }
 }

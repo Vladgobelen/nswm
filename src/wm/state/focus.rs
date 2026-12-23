@@ -8,10 +8,43 @@ use x11rb::protocol::xproto::{
 use crate::wm::WindowManager;
 
 impl WindowManager {
-    pub fn focus_window(&mut self, client: Window) {
-        if !self.clients.contains_key(&client) {
-            return;
+    pub fn raise_docks(&self) {
+        if let Some(tree) = self
+            .wm
+            .conn
+            .query_tree(self.wm.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+        {
+            for w in tree.children {
+                let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
+                if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
+                    let _ = self.wm.conn.configure_window(
+                        w,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+            }
         }
+    }
+
+    pub fn focus_window(&mut self, client: Window) {
+        let Some(info) = self.clients.get(&client).map(|c| (c.class.clone(), c.hidden, c.rect)) else {
+            eprintln!("[wm-focus] focus_window: client 0x{:x} NOT FOUND in clients", client);
+            return;
+        };
+
+        eprintln!(
+            "[wm-focus] focus_window win=0x{:x} class='{}' was_hidden={} rect=({},{},{}x{}) prev_active={:?}",
+            client,
+            info.0,
+            info.1,
+            info.2.x,
+            info.2.y,
+            info.2.w,
+            info.2.h,
+            self.active.map(|w| format!("0x{:x}", w))
+        );
 
         self.order.retain(|&w| w != client);
         self.order.push(client);
@@ -84,23 +117,7 @@ impl WindowManager {
                     );
                 }
             }
-            if let Some(tree) = self
-                .wm
-                .conn
-                .query_tree(self.wm.root)
-                .ok()
-                .and_then(|c| c.reply().ok())
-            {
-                for w in tree.children {
-                    let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
-                    if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
-                        let _ = self.wm.conn.configure_window(
-                            w,
-                            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-                        );
-                    }
-                }
-            }
+            self.raise_docks();
         }
 
         self.wm.focus_client(client);
@@ -127,8 +144,13 @@ impl WindowManager {
 
     pub fn minimize_window(&mut self, client: Window) {
         let Some(mc) = self.clients.get_mut(&client) else {
+            eprintln!("[wm-focus] minimize_window: client 0x{:x} NOT FOUND", client);
             return;
         };
+        eprintln!(
+            "[wm-focus] minimize_window win=0x{:x} class='{}' already_hidden={}",
+            client, mc.class, mc.hidden
+        );
         if mc.hidden {
             return;
         }

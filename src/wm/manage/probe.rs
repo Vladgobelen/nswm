@@ -19,7 +19,7 @@ pub(super) struct ClientSpec {
 }
 
 impl WindowManager {
-    pub(super) fn probe_client(&self, client: Window, is_existing: bool) -> Option<ClientSpec> {
+    pub(super) fn probe_client(&self, client: Window, _is_existing: bool) -> Option<ClientSpec> {
         let Some(geom) = self
             .wm
             .conn
@@ -86,7 +86,7 @@ impl WindowManager {
             }
         }
 
-        let expand_by_padding = is_existing && !start_borderless && !has_saved_size;
+        let expand_by_padding = !start_borderless && !has_saved_size;
 
         let (mut fx, mut fy) = if let Some(ref r) = saved {
             if r.remember_geometry {
