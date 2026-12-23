@@ -167,15 +167,30 @@ impl WindowManager {
     }
 
     pub(super) fn on_client_message(&mut self, e: ClientMessageEvent) {
+        let state_info = self
+            .clients
+            .get(&e.window)
+            .map(|c| format!("class='{}' hidden={} focused={}", c.class, c.hidden, c.focused))
+            .unwrap_or_else(|| "UNMANAGED".to_string());
+
         if e.type_ == self.wm.atoms.net_active_window {
-            eprintln!("[wm-msg] ClientMessage _NET_ACTIVE_WINDOW win=0x{:x} managed={}", e.window, self.clients.contains_key(&e.window));
+            eprintln!(
+                "[CLICK-TRACE:6-WM-MSG] _NET_ACTIVE_WINDOW win=0x{:x} ({})",
+                e.window, state_info
+            );
             self.focus_window(e.window);
         } else if e.type_ == self.wm.atoms.net_close_window {
-            eprintln!("[wm-msg] ClientMessage _NET_CLOSE_WINDOW win=0x{:x}", e.window);
+            eprintln!(
+                "[CLICK-TRACE:6-WM-MSG] _NET_CLOSE_WINDOW win=0x{:x} ({})",
+                e.window, state_info
+            );
             self.wm.close_client(e.window);
         } else if e.type_ == self.wm.atoms.wm_change_state {
             let data = e.data.as_data32();
-            eprintln!("[wm-msg] ClientMessage WM_CHANGE_STATE win=0x{:x} data0={}", e.window, data[0]);
+            eprintln!(
+                "[CLICK-TRACE:6-WM-MSG] WM_CHANGE_STATE win=0x{:x} data0={} ({})",
+                e.window, data[0], state_info
+            );
             if data[0] == 3 {
                 self.minimize_window(e.window);
             }
