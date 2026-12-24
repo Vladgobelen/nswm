@@ -40,6 +40,7 @@ pub struct WindowManager {
     pub order: Vec<Window>,
     pub active: Option<Window>,
     pub pointer_grabbed: bool,
+    pub keyboard_grabbed: bool,
     pub last_motion: Instant,
     pub workarea: Rect,
     pub active_popup: Option<PopupMenu>,
@@ -71,6 +72,7 @@ impl WindowManager {
             order: Vec::new(),
             active: None,
             pointer_grabbed: false,
+            keyboard_grabbed: false,
             last_motion: Instant::now(),
             workarea,
             active_popup: None,
@@ -136,6 +138,7 @@ impl WindowManager {
 impl Drop for WindowManager {
     fn drop(&mut self) {
         self.ungrab_pointer();
+        self.ungrab_keyboard();
         if let Some(mut popup) = self.active_popup.take() {
             popup.close();
         }

@@ -61,6 +61,8 @@ pub enum WmCommand {
     MoveResize(Window, Rect),
     GrabPointer(String),
     UngrabPointer,
+    GrabKeyboard,
+    UngrabKeyboard,
     SaveGeometry(Window),
     RefreshDecorations(Window),
     SetRuleBool(Window, String, bool),
@@ -272,7 +274,7 @@ impl LuaWidgetEngine {
         let dw = spec.get::<i32>("w").unwrap_or(w).max(100);
         let dh = spec.get::<i32>("h").unwrap_or(h).max(80);
         let mut dummy_zones = Vec::new();
-        if let Some(root_field) = field_builder::build_field(
+        if let Some(mut root_field) = field_builder::build_field(
             &self.lua,
             &spec,
             (0, 0),
@@ -281,6 +283,9 @@ impl LuaWidgetEngine {
             Rc::clone(&self.callback_queue),
             &mut dummy_zones,
         ) {
+            // x/y в корневой таблице задают позицию самого окна на экране,
+            // внутри окна диалога корневой контейнер должен быть в (0, 0)!
+            root_field.set_position(0, 0);
             container.add_child(root_field);
         }
         let _ = self.lua.remove_registry_value(key);
@@ -332,6 +337,34 @@ impl LuaWidgetEngine {
                 match func.call::<Value>(name) {
                     Ok(Value::Boolean(true)) => handled = true,
                     Err(e) => eprintln!("[nswm][lua:{}] on_hotkey error: {e}", id),
+                    _ => {}
+                }
+            }
+        }
+        handled
+    }
+
+    pub fn on_key_press(&self, keycode: u8, state: u16) -> bool {
+        let mut handled = false;
+        for (id, tbl) in &self.widgets {
+            if let Ok(func) = tbl.get::<Function>("on_key_press") {
+                match func.call::<Value>((keycode, state)) {
+                    Ok(Value::Boolean(true)) => handled = true,
+                    Err(e) => eprintln!("[nswm][lua:{}] on_key_press error: {e}", id),
+                    _ => {}
+                }
+            }
+        }
+        handled
+    }
+
+    pub fn on_key_release(&self, keycode: u8, state: u16) -> bool {
+        let mut handled = false;
+        for (id, tbl) in &self.widgets {
+            if let Ok(func) = tbl.get::<Function>("on_key_release") {
+                match func.call::<Value>((keycode, state)) {
+                    Ok(Value::Boolean(true)) => handled = true,
+                    Err(e) => eprintln!("[nswm][lua:{}] on_key_release error: {e}", id),
                     _ => {}
                 }
             }

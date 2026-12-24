@@ -1,11 +1,18 @@
 //! Обработка глобальных клавиатурных комбинаций.
 
-use x11rb::protocol::xproto::{KeyButMask, KeyPressEvent};
+use x11rb::protocol::xproto::{KeyButMask, KeyPressEvent, KeyReleaseEvent};
 
 use crate::wm::WindowManager;
 
 impl WindowManager {
     pub(super) fn on_key_press(&mut self, e: KeyPressEvent) {
+        if self.keyboard_grabbed {
+            if self.lua_engine.on_key_press(e.detail, u16::from(e.state)) {
+                self.flush_lua_commands();
+                return;
+            }
+        }
+
         let shift = e.state.contains(KeyButMask::SHIFT);
         if e.detail == 23 {
             let name = if shift { "alt_shift_tab" } else { "alt_tab" };
@@ -53,6 +60,14 @@ impl WindowManager {
                 }
             }
             self.flush_lua_commands();
+        }
+    }
+
+    pub(super) fn on_key_release(&mut self, e: KeyReleaseEvent) {
+        if self.keyboard_grabbed {
+            if self.lua_engine.on_key_release(e.detail, u16::from(e.state)) {
+                self.flush_lua_commands();
+            }
         }
     }
 }

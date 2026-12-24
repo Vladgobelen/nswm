@@ -55,58 +55,96 @@ impl WindowManager {
             }
         }
 
-        // 2. Диалоговые окна виджетов (например, Настройки окна)
+        // 2. Диалоговые окна виджетов (Настройки окна, Alt+Tab и др.)
         if !self.dialogs.is_empty() {
-            let ev_win = match &ev {
-                Event::ButtonPress(e) => Some(e.event),
-                Event::ButtonRelease(e) => Some(e.event),
-                Event::MotionNotify(e) => Some(e.event),
-                Event::Expose(e) => Some(e.window),
-                _ => None,
-            };
-            if let Some(w) = ev_win {
-                let mut matched_key = None;
-                for (k, dlg) in &self.dialogs {
-                    if dlg.window_id() == Some(w) {
-                        matched_key = Some(k.clone());
-                        break;
-                    }
-                }
-                if let Some(k) = matched_key {
-                    if let Event::ButtonPress(_) = &ev {
-                        let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
-                        let _ = self.wm.conn.flush();
-                    }
-                    if let Some(dlg) = self.dialogs.get_mut(&k) {
-                        match &ev {
-                            Event::ButtonPress(e) => {
-                                let (ax, ay) = (e.root_x as i32, e.root_y as i32);
-                                let (lx, ly) = (ax - dlg.x, ay - dlg.y);
-                                let _ = dlg.handle_press(lx, ly, e.detail);
-                                let _ = dlg.handle_click(lx, ly, e.detail);
-                            }
-                            Event::MotionNotify(e) => {
-                                let (ax, ay) = (e.root_x as i32, e.root_y as i32);
-                                let (lx, ly) = (ax - dlg.x, ay - dlg.y);
-                                let _ = dlg.handle_hover(lx, ly);
-                            }
-                            Event::ButtonRelease(e) => {
-                                let (ax, ay) = (e.root_x as i32, e.root_y as i32);
-                                dlg.handle_release(e.detail, ax, ay, Some(&self.theme));
-                            }
-                            Event::Expose(_) => {
-                                dlg.invalidate(Invalidate::Recursive);
-                            }
-                            _ => {}
-                        }
-                        if dlg.is_dirty() {
-                            dlg.render(&self.theme);
-                            dlg.clear_dirty();
+            let mut matched_key = None;
+            match &ev {
+                Event::ButtonPress(e) => {
+                    let (ax, ay) = (e.root_x as i32, e.root_y as i32);
+                    for (k, dlg) in &self.dialogs {
+                        if dlg.window_id() == Some(e.event) || dlg.rect().contains(ax, ay) {
+                            matched_key = Some(k.clone());
+                            break;
                         }
                     }
-                    self.flush_lua_commands();
-                    return;
+                    if matched_key.is_none() && self.dialogs.contains_key("alt_tab") {
+                        if let Some(dlg) = self.dialogs.remove("alt_tab") {
+                            let _ = dlg.hide();
+                        }
+                        self.ungrab_keyboard();
+                    }
                 }
+                Event::ButtonRelease(e) => {
+                    let (ax, ay) = (e.root_x as i32, e.root_y as i32);
+                    for (k, dlg) in &self.dialogs {
+                        if dlg.window_id() == Some(e.event) || dlg.rect().contains(ax, ay) {
+                            matched_key = Some(k.clone());
+                            break;
+                        }
+                    }
+                }
+                Event::MotionNotify(e) => {
+                    let (ax, ay) = (e.root_x as i32, e.root_y as i32);
+                    for (k, dlg) in &self.dialogs {
+                        if dlg.window_id() == Some(e.event) || dlg.rect().contains(ax, ay) {
+                            matched_key = Some(k.clone());
+                            break;
+                        }
+                    }
+                }
+                Event::Expose(e) => {
+                    for (k, dlg) in &self.dialogs {
+                        if dlg.window_id() == Some(e.window) {
+                            matched_key = Some(k.clone());
+                            break;
+                        }
+                    }
+                }
+                Event::MapNotify(e) => {
+                    for (k, dlg) in &self.dialogs {
+                        if dlg.window_id() == Some(e.window) {
+                            matched_key = Some(k.clone());
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+
+            if let Some(k) = matched_key {
+                if let Event::ButtonPress(_) = &ev {
+                    let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
+                    let _ = self.wm.conn.flush();
+                }
+                if let Some(dlg) = self.dialogs.get_mut(&k) {
+                    match &ev {
+                        Event::ButtonPress(e) => {
+                            let (ax, ay) = (e.root_x as i32, e.root_y as i32);
+                            let (lx, ly) = (ax - dlg.x, ay - dlg.y);
+                            let _ = dlg.handle_press(lx, ly, e.detail);
+                            let _ = dlg.handle_click(lx, ly, e.detail);
+                        }
+                        Event::MotionNotify(e) => {
+                            let (ax, ay) = (e.root_x as i32, e.root_y as i32);
+                            let (lx, ly) = (ax - dlg.x, ay - dlg.y);
+                            let _ = dlg.handle_hover(lx, ly);
+                        }
+                        Event::ButtonRelease(e) => {
+                            let (ax, ay) = (e.root_x as i32, e.root_y as i32);
+                            dlg.handle_release(e.detail, ax, ay, Some(&self.theme));
+                        }
+                        Event::Expose(_) | Event::MapNotify(_) => {
+                            dlg.invalidate(Invalidate::Recursive);
+                        }
+                        _ => {}
+                    }
+                    if dlg.is_dirty() {
+                        dlg.render(&self.theme);
+                        dlg.clear_dirty();
+                    }
+                }
+                self.flush_lua_commands();
+                return;
             }
         }
 
@@ -127,6 +165,7 @@ impl WindowManager {
             Event::ClientMessage(e) => self.on_client_message(e),
             Event::Expose(e) => self.on_expose(e),
             Event::KeyPress(e) => self.on_key_press(e),
+            Event::KeyRelease(e) => self.on_key_release(e),
             Event::ButtonPress(e) => self.on_button_press(e),
             Event::MotionNotify(e) => self.on_motion_notify(e),
             Event::LeaveNotify(e) => self.on_leave_notify(e),

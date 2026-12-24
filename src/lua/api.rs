@@ -208,6 +208,28 @@ pub fn install_wm_api(
     {
         let q = Rc::clone(&queue);
         wm.set(
+            "grab_keyboard",
+            lua.create_function(move |_, _this: Table| {
+                q.borrow_mut().push(WmCommand::GrabKeyboard);
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let q = Rc::clone(&queue);
+        wm.set(
+            "ungrab_keyboard",
+            lua.create_function(move |_, _this: Table| {
+                q.borrow_mut().push(WmCommand::UngrabKeyboard);
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let q = Rc::clone(&queue);
+        wm.set(
             "set_fullscreen",
             lua.create_function(move |_, (_this, id, v): (Table, u32, bool)| {
                 q.borrow_mut().push(WmCommand::SetFullscreen(id, v));

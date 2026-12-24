@@ -101,6 +101,8 @@ impl WindowManager {
                     WmCommand::MoveResize(id, r) => self.apply_client_geometry(id, r),
                     WmCommand::GrabPointer(cursor) => self.grab_pointer(&cursor),
                     WmCommand::UngrabPointer => self.ungrab_pointer(),
+                    WmCommand::GrabKeyboard => self.grab_keyboard(),
+                    WmCommand::UngrabKeyboard => self.ungrab_keyboard(),
                     WmCommand::SaveGeometry(id) => {
                         if let Some(mc) = self.clients.get(&id) {
                             self.store.update_geometry(

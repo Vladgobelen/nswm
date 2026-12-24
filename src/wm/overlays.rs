@@ -89,22 +89,28 @@ impl WindowManager {
     }
 
     pub fn open_lua_dialog(&mut self, name: String, key: RegistryKey) {
-        if let Some(old) = self.dialogs.remove(&name) {
-            let _ = old.hide();
-        }
         let wm_th = WmTheme::load_current();
-        let mut dlg = match Field::window_with_type(
-            Rc::clone(&self.x11_tk),
-            WindowType::PopupMenu,
-            false,
-            0,
-            0,
-            380,
-            300,
-        ) {
-            Ok(f) => f,
-            Err(_) => return,
+        let mut is_new = false;
+
+        let mut dlg = if let Some(mut existing) = self.dialogs.remove(&name) {
+            existing.clear_children();
+            existing
+        } else {
+            is_new = true;
+            match Field::window_with_type(
+                Rc::clone(&self.x11_tk),
+                WindowType::PopupMenu,
+                false,
+                0,
+                0,
+                380,
+                300,
+            ) {
+                Ok(f) => f,
+                Err(_) => return,
+            }
         };
+
         dlg.set_bg(Some(Color(wm_th.panel_bg)));
         dlg.set_border(Some(Color(wm_th.border)));
         dlg.set_border_width(1);
@@ -129,8 +135,8 @@ impl WindowManager {
                 self.workarea.y + (self.workarea.h - dh).max(0) / 2,
             ));
 
-        let raw_x = if sx > 0 { sx } else { px - dw / 2 };
-        let raw_y = if sy > 0 { sy } else { py + 12 };
+        let raw_x = if sx >= 0 { sx } else { px - dw / 2 };
+        let raw_y = if sy >= 0 { sy } else { py + 12 };
 
         let max_x = (self.workarea.x + self.workarea.w - dw).max(self.workarea.x);
         let max_y = (self.workarea.y + self.workarea.h - dh).max(self.workarea.y);
@@ -140,7 +146,12 @@ impl WindowManager {
         dlg.set_position(dx, dy);
         dlg.set_size(dw, dh);
         let _ = dlg.apply_geometry();
-        let _ = dlg.show();
+        dlg.layout(Rect::new(0, 0, dw, dh));
+        dlg.invalidate(Invalidate::Recursive);
+
+        if is_new {
+            let _ = dlg.show();
+        }
 
         if let Some(did) = dlg.window_id() {
             let _ = self.wm.conn.configure_window(
@@ -150,8 +161,6 @@ impl WindowManager {
             let _ = self.wm.conn.flush();
         }
 
-        dlg.layout(Rect::new(0, 0, dw, dh));
-        dlg.invalidate(Invalidate::Recursive);
         dlg.render(&self.theme);
         dlg.clear_dirty();
 
