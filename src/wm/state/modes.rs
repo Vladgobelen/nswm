@@ -74,24 +74,62 @@ impl WindowManager {
     }
 
     pub fn toggle_above(&mut self, client: Window) {
+        let cur = self
+            .clients
+            .get(&client)
+            .map(|c| c.above)
+            .unwrap_or(false);
+        self.set_above(client, !cur);
+    }
+
+    pub fn set_above(&mut self, client: Window, above: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
-        mc.above = !mc.above;
-        let above = mc.above;
+        if mc.above == above {
+            return;
+        }
+        mc.above = above;
+        let app_key = mc.app_key.clone();
+        let frame_win = mc.frame_win;
         let hidden = mc.hidden;
         let maximized = mc.maximized;
         let fullscreen = mc.fullscreen;
         let focused = self.active == Some(client);
 
+        if !app_key.is_empty() && !app_key.starts_with("id:") {
+            let entry = self.store.rules.entry(app_key).or_default();
+            entry.above = above;
+            let _ = self.store.save();
+        }
+
         if above {
             let _ = self.wm.conn.configure_window(
-                mc.frame_win,
+                frame_win,
                 &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
             );
             self.raise_docks();
-            let _ = self.wm.conn.flush();
+        } else if let Some(active_id) = self.active {
+            if active_id != client {
+                if let Some(act_mc) = self.clients.get(&active_id) {
+                    let _ = self.wm.conn.configure_window(
+                        act_mc.frame_win,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+                for other in self.clients.values() {
+                    if other.above && !other.hidden {
+                        let _ = self.wm.conn.configure_window(
+                            other.frame_win,
+                            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                        );
+                    }
+                }
+                self.raise_docks();
+            }
         }
+
+        let _ = self.wm.conn.flush();
         self.wm
             .update_client_net_state(client, focused, hidden, maximized, fullscreen, above);
         self.sync_lua_state();

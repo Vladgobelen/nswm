@@ -34,6 +34,7 @@ pub struct RuleSnapshot {
     pub h: Option<i32>,
     pub maximized: bool,
     pub borderless: bool,
+    pub above: bool,
     pub remember_geometry: bool,
 }
 

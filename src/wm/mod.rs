@@ -108,6 +108,7 @@ impl WindowManager {
                         h: r.h,
                         maximized: r.maximized,
                         borderless: r.borderless,
+                        above: r.above,
                         remember_geometry: r.remember_geometry,
                     },
                 );
@@ -122,6 +123,7 @@ impl WindowManager {
                         h: None,
                         maximized: mc.maximized,
                         borderless: mc.borderless,
+                        above: mc.above,
                         remember_geometry: true,
                     },
                 );

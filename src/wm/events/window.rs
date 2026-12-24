@@ -24,7 +24,10 @@ impl WindowManager {
             return;
         }
         if !mc.hidden {
-            eprintln!("[wm-msg] UnmapNotify -> unmanage win=0x{:x} class='{}'", e.window, mc.class);
+            eprintln!(
+                "[wm-msg] UnmapNotify -> unmanage win=0x{:x} class='{}'",
+                e.window, mc.class
+            );
             self.unmanage_window(e.window, false);
         }
     }
@@ -205,6 +208,8 @@ impl WindowManager {
                 || prop1 == self.wm.atoms.net_wm_state_maximized_horz
                 || prop2 == self.wm.atoms.net_wm_state_maximized_vert
                 || prop2 == self.wm.atoms.net_wm_state_maximized_horz;
+            let has_above = prop1 == self.wm.atoms.net_wm_state_above
+                || prop2 == self.wm.atoms.net_wm_state_above;
 
             if has_fs {
                 let cur = self
@@ -230,6 +235,18 @@ impl WindowManager {
                     _ => !cur,
                 };
                 self.set_maximized(e.window, next);
+            } else if has_above {
+                let cur = self
+                    .clients
+                    .get(&e.window)
+                    .map(|c| c.above)
+                    .unwrap_or(false);
+                let next = match action {
+                    0 => false,
+                    1 => true,
+                    _ => !cur,
+                };
+                self.set_above(e.window, next);
             }
         }
     }

@@ -20,7 +20,13 @@ pub struct SavedWindowRule {
     #[serde(default)]
     pub borderless: bool,
     #[serde(default)]
+    pub above: bool,
+    #[serde(default = "default_true")]
     pub remember_geometry: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Default for SavedWindowRule {
@@ -32,6 +38,7 @@ impl Default for SavedWindowRule {
             h: None,
             maximized: false,
             borderless: false,
+            above: false,
             remember_geometry: true,
         }
     }

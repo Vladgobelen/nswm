@@ -20,9 +20,10 @@ impl WindowManager {
                 }
             }
             self.flush_lua_commands();
-        } else if e.detail == 65 {
-            // Alt + Space: открыть меню активного окна
-            if !self.lua_engine.on_hotkey("alt_space") {
+        } else if e.detail == 65 || e.detail == 69 {
+            // Alt + Space или Alt + F3: открыть меню активного окна
+            let hk = if e.detail == 69 { "alt_f3" } else { "alt_space" };
+            if !self.lua_engine.on_hotkey(hk) {
                 if let Some(active) = self.active {
                     if let Some(mc) = self.clients.get(&active) {
                         let cx = mc.rect.x + 16;

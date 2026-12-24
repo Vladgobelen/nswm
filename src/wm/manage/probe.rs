@@ -16,6 +16,7 @@ pub(super) struct ClientSpec {
     pub start_fs: bool,
     pub start_max: bool,
     pub start_borderless: bool,
+    pub start_above: bool,
 }
 
 impl WindowManager {
@@ -69,6 +70,8 @@ impl WindowManager {
             && !is_dialog
             && saved.as_ref().map(|r| r.maximized).unwrap_or(false);
         let start_borderless = saved.as_ref().map(|r| r.borderless).unwrap_or(false);
+        let start_above = states.contains(&self.wm.atoms.net_wm_state_above)
+            || saved.as_ref().map(|r| r.above).unwrap_or(false);
 
         let mut fw = (geom.width as i32).max(200);
         let mut fh = (geom.height as i32).max(120);
@@ -141,6 +144,7 @@ impl WindowManager {
             start_fs,
             start_max,
             start_borderless,
+            start_above,
         })
     }
 }

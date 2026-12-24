@@ -65,6 +65,10 @@ impl WindowManager {
             self.apply_client_geometry_force(client, normal_rect);
         }
 
+        if spec.start_above {
+            self.set_above(client, true);
+        }
+
         if !spec.start_borderless {
             for idx in 0..self.lua_engine.widgets.len() {
                 if let Some(snap) = self.clients.get(&client).map(|c| c.snapshot()) {

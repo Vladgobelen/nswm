@@ -153,6 +153,14 @@ impl X11Wm {
                 false,
                 root,
                 ModMask::M1 | mod_extra,
+                69,
+                GrabMode::ASYNC,
+                GrabMode::ASYNC,
+            );
+            let _ = conn.grab_key(
+                false,
+                root,
+                ModMask::M1 | mod_extra,
                 70,
                 GrabMode::ASYNC,
                 GrabMode::ASYNC,

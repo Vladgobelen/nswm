@@ -99,6 +99,7 @@ pub fn install_wm_api(
                     t.set("remember_geometry", r.remember_geometry)?;
                     t.set("maximized", r.maximized)?;
                     t.set("borderless", r.borderless)?;
+                    t.set("above", r.above)?;
                     if let Some(x) = r.x { t.set("x", x)?; }
                     if let Some(y) = r.y { t.set("y", y)?; }
                     if let Some(w) = r.w { t.set("w", w)?; }
@@ -108,6 +109,7 @@ pub fn install_wm_api(
                     t.set("remember_geometry", true)?;
                     t.set("maximized", false)?;
                     t.set("borderless", false)?;
+                    t.set("above", false)?;
                 }
                 Ok(t)
             })?,

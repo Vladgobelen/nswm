@@ -19,6 +19,7 @@ impl WindowManager {
                 "remember_geometry" => entry.remember_geometry = val,
                 "maximized" => entry.maximized = val,
                 "borderless" => entry.borderless = val,
+                "above" => entry.above = val,
                 _ => {}
             }
             let _ = self.store.save();
@@ -26,12 +27,7 @@ impl WindowManager {
         match key {
             "maximized" => self.set_maximized(id, val),
             "borderless" => self.set_borderless(id, val),
-            "above" => {
-                let cur = self.clients.get(&id).map(|c| c.above).unwrap_or(false);
-                if cur != val {
-                    self.toggle_above(id);
-                }
-            }
+            "above" => self.set_above(id, val),
             _ => {}
         }
         self.sync_lua_state();
@@ -45,6 +41,9 @@ impl WindowManager {
         if !app_key.is_empty() {
             self.store.rules.remove(&app_key);
             let _ = self.store.save();
+        }
+        if self.clients.get(&id).map(|c| c.above).unwrap_or(false) {
+            self.set_above(id, false);
         }
         if self.clients.get(&id).map(|c| c.borderless).unwrap_or(false) {
             self.set_borderless(id, false);
