@@ -52,7 +52,7 @@ impl WindowManager {
         };
 
         eprintln!(
-            "[MPV-FOCUS-TRACE:EXISTING] scanning {} root children",
+            "[nswm][manage] scanning {} root children",
             tree.children.len()
         );
 
@@ -66,7 +66,11 @@ impl WindowManager {
             else {
                 continue;
             };
-            let (_, class) = self.wm.prop_wm_class(win);
+
+            if attr.override_redirect || !self.should_manage(win) {
+                continue;
+            }
+
             let geom = self
                 .wm
                 .conn
@@ -77,28 +81,38 @@ impl WindowManager {
                 .map(|g| (g.width as i32, g.height as i32))
                 .unwrap_or((0, 0));
 
-            if !class.is_empty() {
-                eprintln!(
-                    "[MPV-FOCUS-TRACE:EXISTING] win=0x{:x} class='{}' map_state={:?} override_redirect={} geom={}x{} should_manage={}",
-                    win,
-                    class,
-                    attr.map_state,
-                    attr.override_redirect,
-                    gw,
-                    gh,
-                    self.should_manage(win)
-                );
-            }
-
-            if attr.override_redirect || !self.should_manage(win) {
+            if gw < 10 || gh < 10 {
                 continue;
             }
 
-            if attr.map_state != MapState::VIEWABLE || gw < 10 || gh < 10 {
+            // Берём окно, если оно уже отображается (VIEWABLE) ИЛИ имеет WM_STATE (Normal=1 / Iconic=3),
+            // что критично при горячем переключении с kwin_x11 или перезапуске nswm.
+            let wm_state = self.wm.prop_u32(win, self.wm.atoms.wm_state).unwrap_or(0);
+            let is_client_win = attr.map_state == MapState::VIEWABLE || wm_state == 1 || wm_state == 3;
+            if !is_client_win {
+                continue;
+            }
+
+            let (_inst, class) = self.wm.prop_wm_class(win);
+            let has_title = self
+                .wm
+                .prop_string(win, self.wm.atoms.net_wm_name)
+                .or_else(|| self.wm.prop_string(win, self.wm.atoms.wm_name))
+                .is_some();
+            if class.is_empty() && !has_title {
                 continue;
             }
 
             self.manage_window_inner(win, true);
+
+            // Если окно было свёрнуто в предыдущем WM (IconicState = 3), оставляем его скрытым в списке
+            if wm_state == 3 {
+                self.minimize_window(win);
+            }
+        }
+
+        if let Some(&top_win) = self.order.last() {
+            self.focus_window(top_win);
         }
     }
 
