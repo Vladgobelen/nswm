@@ -12,6 +12,7 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
 
 use crate::lua::PopupItemSpec;
+use crate::theme::WmTheme;
 
 use super::WindowManager;
 
@@ -26,6 +27,7 @@ impl WindowManager {
         if let Some(mut old) = self.active_popup.take() {
             old.close();
         }
+        let _ = self.x11_tk.ungrab_pointer();
         self.clear_popup_keys();
         *self.popup_fired_key.borrow_mut() = None;
 
@@ -51,7 +53,14 @@ impl WindowManager {
         }
 
         let fired_cell = Rc::clone(&self.popup_fired_key);
+        let wm_th = WmTheme::load_current();
         let style = PopupStyle {
+            bg: Color(wm_th.panel_bg),
+            bg_hover: Color(wm_th.button_hover),
+            bg_pressed: Color(wm_th.accent),
+            border: Color(wm_th.border),
+            border_hover: Color(wm_th.accent),
+            text_color: Color(wm_th.panel_fg),
             window_radius: (6, 6, 6, 6),
             item_radius: (4, 4, 4, 4),
             ..Default::default()
@@ -83,6 +92,7 @@ impl WindowManager {
         if let Some(old) = self.dialogs.remove(&name) {
             let _ = old.hide();
         }
+        let wm_th = WmTheme::load_current();
         let mut dlg = match Field::window_with_type(
             Rc::clone(&self.x11_tk),
             WindowType::PopupMenu,
@@ -95,8 +105,8 @@ impl WindowManager {
             Ok(f) => f,
             Err(_) => return,
         };
-        dlg.set_bg(Some(Color::rgb(0x24, 0x26, 0x30)));
-        dlg.set_border(Some(Color::rgb(0x55, 0x5A, 0x6E)));
+        dlg.set_bg(Some(Color(wm_th.panel_bg)));
+        dlg.set_border(Some(Color(wm_th.border)));
         dlg.set_border_width(1);
         dlg.set_border_radius(6);
 
@@ -107,16 +117,25 @@ impl WindowManager {
             return;
         };
 
-        let dx = if sx >= 0 {
-            sx
-        } else {
-            self.workarea.x + (self.workarea.w - dw).max(0) / 2
-        };
-        let dy = if sy >= 0 {
-            sy
-        } else {
-            self.workarea.y + (self.workarea.h - dh).max(0) / 2
-        };
+        let (px, py) = self
+            .wm
+            .conn
+            .query_pointer(self.wm.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|r| (r.root_x as i32, r.root_y as i32))
+            .unwrap_or((
+                self.workarea.x + (self.workarea.w - dw).max(0) / 2,
+                self.workarea.y + (self.workarea.h - dh).max(0) / 2,
+            ));
+
+        let raw_x = if sx > 0 { sx } else { px - dw / 2 };
+        let raw_y = if sy > 0 { sy } else { py + 12 };
+
+        let max_x = (self.workarea.x + self.workarea.w - dw).max(self.workarea.x);
+        let max_y = (self.workarea.y + self.workarea.h - dh).max(self.workarea.y);
+        let dx = raw_x.clamp(self.workarea.x, max_x);
+        let dy = raw_y.clamp(self.workarea.y, max_y);
 
         dlg.set_position(dx, dy);
         dlg.set_size(dw, dh);

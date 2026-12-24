@@ -8,6 +8,20 @@ use crate::lua::WmCommand;
 use super::WindowManager;
 
 impl WindowManager {
+    pub fn rebuild_all_decorations(&mut self) {
+        let ids: Vec<Window> = self.clients.keys().copied().collect();
+        for id in ids {
+            if let Some(mc) = self.clients.get_mut(&id) {
+                mc.rebuild_decorations(
+                    &self.wm,
+                    &self.lua_engine,
+                    &self.theme,
+                    &mut self.scratch_buf,
+                );
+            }
+        }
+    }
+
     pub fn set_rule_bool(&mut self, id: Window, key: &str, val: bool) {
         let Some(mc) = self.clients.get(&id) else {
             return;
@@ -31,6 +45,7 @@ impl WindowManager {
             _ => {}
         }
         self.sync_lua_state();
+        self.rebuild_all_decorations();
     }
 
     pub fn reset_rule(&mut self, id: Window) {
@@ -59,6 +74,7 @@ impl WindowManager {
             self.apply_client_geometry(id, Rect::new(cx, cy, w, h));
         }
         self.sync_lua_state();
+        self.rebuild_all_decorations();
     }
 
     pub fn flush_lua_commands(&mut self) {
@@ -111,6 +127,7 @@ impl WindowManager {
                     WmCommand::ResetRule(id) => self.reset_rule(id),
                     WmCommand::EmitEvent(name, keys) => {
                         self.lua_engine.dispatch_custom_event(&name, keys);
+                        self.rebuild_all_decorations();
                     }
                     WmCommand::OpenPopup(x, y, items) => {
                         self.open_popup_menu(x, y, items);

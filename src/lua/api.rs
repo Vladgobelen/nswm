@@ -6,6 +6,8 @@ use std::rc::Rc;
 use mlua::{Function, Lua, Table, Value, Variadic};
 use nstk::geometry::Rect;
 
+use crate::theme::WmTheme;
+
 use super::{Padding, PopupItemSpec, RuleSnapshot, WinSnapshot, WmCommand};
 
 pub fn win_to_lua(lua: &Lua, w: &WinSnapshot) -> mlua::Result<Table> {
@@ -34,6 +36,20 @@ pub fn win_to_lua(lua: &Lua, w: &WinSnapshot) -> mlua::Result<Table> {
     Ok(t)
 }
 
+pub fn build_theme_table(lua: &Lua, th: &WmTheme) -> mlua::Result<Table> {
+    let t = lua.create_table()?;
+    t.set("use_kde", th.use_kde)?;
+    t.set("panel_bg", th.panel_bg)?;
+    t.set("panel_fg", th.panel_fg)?;
+    t.set("button_bg", th.button_bg)?;
+    t.set("button_hover", th.button_hover)?;
+    t.set("accent", th.accent)?;
+    t.set("border", th.border)?;
+    t.set("titlebar_active", th.titlebar_active)?;
+    t.set("titlebar_inactive", th.titlebar_inactive)?;
+    Ok(t)
+}
+
 pub fn install_wm_api(
     lua: &Lua,
     queue: Rc<RefCell<Vec<WmCommand>>>,
@@ -51,6 +67,12 @@ pub fn install_wm_api(
     wm.set("_ptr_x", 0)?;
     wm.set("_ptr_y", 0)?;
     wm.set("_windows", lua.create_table()?)?;
+    wm.set("_theme", build_theme_table(lua, &WmTheme::load_current())?)?;
+
+    wm.set(
+        "theme",
+        lua.create_function(|_, this: Table| this.get::<Table>("_theme"))?,
+    )?;
 
     wm.set(
         "workarea",

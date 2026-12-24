@@ -19,6 +19,19 @@ impl WindowManager {
         ignore_unmap: u32,
         spec: ClientSpec,
     ) {
+        eprintln!(
+            "[MPV-FOCUS-TRACE:MANAGE] finalize client=0x{:x} frame=0x{:x} class='{}' title='{}' rect=({},{},{}x{}) borderless={}",
+            client,
+            frame.win,
+            spec.class,
+            spec.title,
+            spec.frame_rect.x,
+            spec.frame_rect.y,
+            spec.frame_rect.w,
+            spec.frame_rect.h,
+            spec.start_borderless
+        );
+
         let normal_rect = spec.frame_rect;
         let mut container = Field::new(0, 0, normal_rect.w, normal_rect.h);
         container.set_bg(Some(Color::rgb(0x20, 0x20, 0x28)));

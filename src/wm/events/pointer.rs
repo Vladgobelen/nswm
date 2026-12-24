@@ -4,12 +4,23 @@ use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    Allow, ButtonPressEvent, ButtonReleaseEvent, ConnectionExt as _, MotionNotifyEvent,
+    Allow, ButtonPressEvent, ButtonReleaseEvent, ConnectionExt as _, MotionNotifyEvent, Window,
 };
 
 use crate::wm::WindowManager;
 
 impl WindowManager {
+    fn client_at_point(&self, rx: i32, ry: i32) -> Option<Window> {
+        for &id in self.order.iter().rev() {
+            if let Some(mc) = self.clients.get(&id) {
+                if !mc.hidden && mc.rect.contains(rx, ry) {
+                    return Some(id);
+                }
+            }
+        }
+        None
+    }
+
     pub(super) fn on_button_press(&mut self, e: ButtonPressEvent) {
         let rx = e.root_x as i32;
         let ry = e.root_y as i32;
@@ -21,22 +32,54 @@ impl WindowManager {
             e.event
         };
 
-        let resolved = self.resolve_client(hit_win);
+        let by_event = self.resolve_client(e.event);
+        let by_child = if e.child != x11rb::NONE {
+            self.resolve_client(e.child)
+        } else {
+            None
+        };
+        let by_pt = self.client_at_point(rx, ry);
+        let resolved = by_child.or(by_event).or(by_pt);
+
         eprintln!(
-            "[wm-ptr] PRESS btn={} event=0x{:x} child=0x{:x} hit=0x{:x} resolved={:?} active={:?} grabbed={} root=({},{})",
+            "[MPV-MULTI-TRACE:PRESS] time={} btn={} root=({},{}) e.event=0x{:x} e.child=0x{:x} hit_win=0x{:x} | by_event={:?} by_child={:?} by_pt={:?} -> resolved={:?} | active={:?}",
+            e.time,
             e.detail,
+            rx,
+            ry,
             e.event,
             e.child,
             hit_win,
+            by_event.map(|w| format!("0x{:x}", w)),
+            by_child.map(|w| format!("0x{:x}", w)),
+            by_pt.map(|w| format!("0x{:x}", w)),
             resolved.map(|w| format!("0x{:x}", w)),
             self.active.map(|w| format!("0x{:x}", w)),
-            self.pointer_grabbed,
-            rx,
-            ry,
         );
 
+        for (idx, &wid) in self.order.iter().enumerate() {
+            if let Some(c) = self.clients.get(&wid) {
+                eprintln!(
+                    "[MPV-MULTI-TRACE:STACK]   order[{}] win=0x{:x} frame=0x{:x} class='{}' rect=({},{},{}x{}) focused={} above={} borderless={} hidden={}",
+                    idx,
+                    wid,
+                    c.frame_win,
+                    c.class,
+                    c.rect.x,
+                    c.rect.y,
+                    c.rect.w,
+                    c.rect.h,
+                    c.focused,
+                    c.above,
+                    c.borderless,
+                    c.hidden
+                );
+            }
+        }
+
         let Some(client) = resolved else {
-            let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
+            eprintln!("[MPV-MULTI-TRACE:PRESS] resolved=None -> Allow::REPLAY_POINTER");
+            let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, e.time);
             let _ = self.wm.conn.flush();
             return;
         };
@@ -59,18 +102,31 @@ impl WindowManager {
         };
 
         if !was_active {
+            eprintln!(
+                "[MPV-MULTI-TRACE:PRESS] switching focus {:?} -> 0x{:x} (in_padding={})",
+                self.active.map(|w| format!("0x{:x}", w)),
+                client,
+                in_padding
+            );
+            self.focus_window(client);
             let mode = if in_padding {
                 Allow::ASYNC_POINTER
             } else {
                 Allow::REPLAY_POINTER
             };
             eprintln!(
-                "[wm-ptr]   focusing 0x{:x} in_padding={} allow_events={:?}",
-                client, in_padding, mode
+                "[MPV-MULTI-TRACE:PRESS] allow_events({:?}, time={})",
+                mode, e.time
             );
-            let _ = self.wm.conn.allow_events(mode, x11rb::CURRENT_TIME);
+            let _ = self.wm.conn.allow_events(mode, e.time);
             let _ = self.wm.conn.flush();
-            self.focus_window(client);
+        } else {
+            eprintln!(
+                "[MPV-MULTI-TRACE:PRESS] already active 0x{:x} -> Allow::ASYNC_POINTER",
+                client
+            );
+            let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, e.time);
+            let _ = self.wm.conn.flush();
         }
 
         if !in_padding {
@@ -148,13 +204,10 @@ impl WindowManager {
         self.lua_engine.update_cursor(rx, ry);
 
         if self.pointer_grabbed {
-            eprintln!(
-                "[wm-ptr] RELEASE while grabbed btn={} root=({},{})",
-                e.detail, rx, ry
-            );
             self.lua_engine.on_pointer_motion(rx, ry);
             self.lua_engine.on_pointer_release(rx, ry, e.detail);
             self.flush_lua_commands();
+            self.ungrab_pointer();
             return;
         }
 
@@ -168,9 +221,7 @@ impl WindowManager {
             }
         }
     }
-}
 
-impl WindowManager {
     pub(super) fn on_leave_notify(&mut self, e: x11rb::protocol::xproto::LeaveNotifyEvent) {
         if self.pointer_grabbed {
             return;

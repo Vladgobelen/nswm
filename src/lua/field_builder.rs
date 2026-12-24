@@ -25,7 +25,7 @@ pub fn parse_color(v: u32) -> Color {
 }
 
 pub fn build_field(
-    lua: &Lua,
+    lua: &Rc<Lua>,
     spec: &Table,
     parent_origin: (i32, i32),
     parent_w: i32,
@@ -110,19 +110,18 @@ pub fn build_field(
         let q = Rc::clone(&cb_queue);
         let key_left = left_cb.and_then(|fn_l| lua.create_registry_value(fn_l).ok());
         let key_right = on_right_click.and_then(|fn_r| lua.create_registry_value(fn_r).ok());
-        let lua_ptr = lua as *const Lua;
+        let lua_rc = Rc::clone(lua);
 
         f.set_on_click(move |_, _, _, button| {
-            let lua_ref = unsafe { &*lua_ptr };
             if button == 1 {
                 if let Some(ref k) = key_left {
-                    if let Ok(func_val) = lua_ref.registry_value::<Function>(k) {
+                    if let Ok(func_val) = lua_rc.registry_value::<Function>(k) {
                         q.borrow_mut().push(func_val);
                     }
                 }
             } else if button == 3 {
                 if let Some(ref k) = key_right {
-                    if let Ok(func_val) = lua_ref.registry_value::<Function>(k) {
+                    if let Ok(func_val) = lua_rc.registry_value::<Function>(k) {
                         q.borrow_mut().push(func_val);
                     }
                 }

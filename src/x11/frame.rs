@@ -103,8 +103,7 @@ impl X11Wm {
             return;
         }
         let slice = &buf.data[..len];
-        let bytes: &[u8] =
-            unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, len * 4) };
+        let bytes: &[u8] = bytemuck::cast_slice(slice);
         let _ = self.conn.put_image(
             ImageFormat::Z_PIXMAP,
             win,

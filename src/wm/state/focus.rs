@@ -41,20 +41,34 @@ impl WindowManager {
     }
 
     pub fn focus_window(&mut self, client: Window) {
-        let Some(info) = self.clients.get(&client).map(|c| (c.class.clone(), c.hidden, c.rect)) else {
-            eprintln!("[wm-focus] focus_window: client 0x{:x} NOT FOUND in clients", client);
+        if let Some(mut popup) = self.active_popup.take() {
+            popup.close();
+        }
+
+        let Some(info) = self
+            .clients
+            .get(&client)
+            .map(|c| (c.class.clone(), c.title.clone(), c.frame_win, c.hidden, c.rect, c.above))
+        else {
+            eprintln!(
+                "[MPV-MULTI-TRACE:FOCUS] client 0x{:x} NOT FOUND",
+                client
+            );
             return;
         };
 
         eprintln!(
-            "[wm-focus] focus_window win=0x{:x} class='{}' was_hidden={} rect=({},{},{}x{}) prev_active={:?}",
+            "[MPV-MULTI-TRACE:FOCUS] focus_window client=0x{:x} frame=0x{:x} class='{}' title='{}' hidden={} above={} rect=({},{},{}x{}) prev_active={:?}",
             client,
+            info.2,
             info.0,
             info.1,
-            info.2.x,
-            info.2.y,
-            info.2.w,
-            info.2.h,
+            info.3,
+            info.5,
+            info.4.x,
+            info.4.y,
+            info.4.w,
+            info.4.h,
             self.active.map(|w| format!("0x{:x}", w))
         );
 
@@ -77,38 +91,53 @@ impl WindowManager {
         let prev = self.active;
         self.active = Some(client);
 
-        if let Some(prev_win) = prev {
-            if prev_win != client {
-                if let Some(pmc) = self.clients.get_mut(&prev_win) {
-                    pmc.focused = false;
-                    self.wm.grab_frame_click(pmc.frame_win);
-                    pmc.rebuild_decorations(
+        let all_ids: Vec<Window> = self.clients.keys().copied().collect();
+        for other_id in all_ids {
+            if other_id == client {
+                continue;
+            }
+            if let Some(omc) = self.clients.get_mut(&other_id) {
+                eprintln!(
+                    "[MPV-MULTI-TRACE:FOCUS]   grab_frame_click on other client=0x{:x} frame=0x{:x} class='{}'",
+                    other_id, omc.frame_win, omc.class
+                );
+                self.wm.grab_frame_click(omc.frame_win);
+                if omc.focused || prev == Some(other_id) {
+                    omc.focused = false;
+                    omc.rebuild_decorations(
                         &self.wm,
                         &self.lua_engine,
                         &self.theme,
                         &mut self.scratch_buf,
                     );
                     self.wm.update_client_net_state(
-                        prev_win,
+                        other_id,
                         false,
-                        pmc.hidden,
-                        pmc.maximized,
-                        pmc.fullscreen,
-                        pmc.above,
+                        omc.hidden,
+                        omc.maximized,
+                        omc.fullscreen,
+                        omc.above,
                     );
                 }
             }
         }
 
         if let Some(mc) = self.clients.get_mut(&client) {
+            let was_focused = mc.focused;
             mc.focused = true;
-            self.wm.ungrab_frame_click(mc.frame_win);
-            mc.rebuild_decorations(
-                &self.wm,
-                &self.lua_engine,
-                &self.theme,
-                &mut self.scratch_buf,
+            eprintln!(
+                "[MPV-MULTI-TRACE:FOCUS]   ungrab_frame_click on active client=0x{:x} frame=0x{:x} was_focused={}",
+                client, mc.frame_win, was_focused
             );
+            self.wm.ungrab_frame_click(mc.frame_win);
+            if !was_focused {
+                mc.rebuild_decorations(
+                    &self.wm,
+                    &self.lua_engine,
+                    &self.theme,
+                    &mut self.scratch_buf,
+                );
+            }
             self.wm.update_client_net_state(
                 client,
                 true,
@@ -119,10 +148,31 @@ impl WindowManager {
             );
         }
 
-        let cur_fs = self.clients.get(&client).map(|c| c.fullscreen).unwrap_or(false);
+        let (cur_fs, cur_above) = self
+            .clients
+            .get(&client)
+            .map(|c| (c.fullscreen, c.above))
+            .unwrap_or((false, false));
+
         if !cur_fs {
-            for mc in self.clients.values() {
-                if mc.above && !mc.hidden && mc.client != client {
+            // Поднимаем остальные above-окна в порядке MRU (self.order),
+            // а если текущее окно тоже above — поднимаем его ПОСЛЕ них,
+            // чтобы кликнутое окно не перекрывалось другим above-окном.
+            for &wid in &self.order {
+                if wid == client {
+                    continue;
+                }
+                if let Some(mc) = self.clients.get(&wid) {
+                    if mc.above && !mc.hidden {
+                        let _ = self.wm.conn.configure_window(
+                            mc.frame_win,
+                            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                        );
+                    }
+                }
+            }
+            if cur_above {
+                if let Some(mc) = self.clients.get(&client) {
                     let _ = self.wm.conn.configure_window(
                         mc.frame_win,
                         &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
@@ -156,13 +206,8 @@ impl WindowManager {
 
     pub fn minimize_window(&mut self, client: Window) {
         let Some(mc) = self.clients.get_mut(&client) else {
-            eprintln!("[wm-focus] minimize_window: client 0x{:x} NOT FOUND", client);
             return;
         };
-        eprintln!(
-            "[wm-focus] minimize_window win=0x{:x} class='{}' already_hidden={}",
-            client, mc.class, mc.hidden
-        );
         if mc.hidden {
             return;
         }

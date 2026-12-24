@@ -41,6 +41,22 @@ impl WindowManager {
 
     pub(super) fn on_configure_request(&mut self, e: ConfigureRequestEvent) {
         if let Some(mc) = self.clients.get(&e.window) {
+            eprintln!(
+                "[MPV-MULTI-TRACE:CFG-REQ] win=0x{:x} class='{}' req=({},{},{}x{}) mask={:?} stack_mode={:?} cur=({},{},{}x{})",
+                e.window,
+                mc.class,
+                e.x,
+                e.y,
+                e.width,
+                e.height,
+                e.value_mask,
+                e.stack_mode,
+                mc.rect.x,
+                mc.rect.y,
+                mc.rect.w,
+                mc.rect.h
+            );
+
             let pad = if mc.fullscreen || mc.borderless {
                 Padding::ZERO
             } else {
@@ -176,24 +192,20 @@ impl WindowManager {
             .map(|c| format!("class='{}' hidden={} focused={}", c.class, c.hidden, c.focused))
             .unwrap_or_else(|| "UNMANAGED".to_string());
 
+        eprintln!(
+            "[MPV-MULTI-TRACE:CMSG] type={} win=0x{:x} ({}) data={:?}",
+            e.type_,
+            e.window,
+            state_info,
+            e.data.as_data32()
+        );
+
         if e.type_ == self.wm.atoms.net_active_window {
-            eprintln!(
-                "[CLICK-TRACE:6-WM-MSG] _NET_ACTIVE_WINDOW win=0x{:x} ({})",
-                e.window, state_info
-            );
             self.focus_window(e.window);
         } else if e.type_ == self.wm.atoms.net_close_window {
-            eprintln!(
-                "[CLICK-TRACE:6-WM-MSG] _NET_CLOSE_WINDOW win=0x{:x} ({})",
-                e.window, state_info
-            );
             self.wm.close_client(e.window);
         } else if e.type_ == self.wm.atoms.wm_change_state {
             let data = e.data.as_data32();
-            eprintln!(
-                "[CLICK-TRACE:6-WM-MSG] WM_CHANGE_STATE win=0x{:x} data0={} ({})",
-                e.window, data[0], state_info
-            );
             if data[0] == 3 {
                 self.minimize_window(e.window);
             }

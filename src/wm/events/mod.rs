@@ -6,7 +6,7 @@ pub mod window;
 
 use nstk::field::Invalidate;
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::ConnectionExt as _;
+use x11rb::protocol::xproto::{Allow, ConnectionExt as _};
 use x11rb::protocol::Event;
 
 use crate::wm::WindowManager;
@@ -27,6 +27,9 @@ impl WindowManager {
                     if let Some(mut m) = self.active_popup.take() {
                         m.close();
                     }
+                    let _ = self.x11_tk.ungrab_pointer();
+                    let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
+                    let _ = self.wm.conn.flush();
                     self.flush_lua_commands();
                     return;
                 }
@@ -43,6 +46,9 @@ impl WindowManager {
             if handled {
                 if closed {
                     self.active_popup = None;
+                    let _ = self.x11_tk.ungrab_pointer();
+                    let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
+                    let _ = self.wm.conn.flush();
                 }
                 self.flush_lua_commands();
                 return;
@@ -67,6 +73,10 @@ impl WindowManager {
                     }
                 }
                 if let Some(k) = matched_key {
+                    if let Event::ButtonPress(_) = &ev {
+                        let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
+                        let _ = self.wm.conn.flush();
+                    }
                     if let Some(dlg) = self.dialogs.get_mut(&k) {
                         match &ev {
                             Event::ButtonPress(e) => {

@@ -51,6 +51,11 @@ impl WindowManager {
             return;
         };
 
+        eprintln!(
+            "[MPV-FOCUS-TRACE:EXISTING] scanning {} root children",
+            tree.children.len()
+        );
+
         for win in tree.children {
             let Some(attr) = self
                 .wm
@@ -61,10 +66,7 @@ impl WindowManager {
             else {
                 continue;
             };
-            if attr.override_redirect || !self.should_manage(win) {
-                continue;
-            }
-
+            let (_, class) = self.wm.prop_wm_class(win);
             let geom = self
                 .wm
                 .conn
@@ -74,6 +76,23 @@ impl WindowManager {
             let (gw, gh) = geom
                 .map(|g| (g.width as i32, g.height as i32))
                 .unwrap_or((0, 0));
+
+            if !class.is_empty() {
+                eprintln!(
+                    "[MPV-FOCUS-TRACE:EXISTING] win=0x{:x} class='{}' map_state={:?} override_redirect={} geom={}x{} should_manage={}",
+                    win,
+                    class,
+                    attr.map_state,
+                    attr.override_redirect,
+                    gw,
+                    gh,
+                    self.should_manage(win)
+                );
+            }
+
+            if attr.override_redirect || !self.should_manage(win) {
+                continue;
+            }
 
             if attr.map_state != MapState::VIEWABLE || gw < 10 || gh < 10 {
                 continue;
@@ -116,8 +135,6 @@ impl WindowManager {
         self.frame_to_client.remove(&mc.frame_win);
         self.order.retain(|&w| w != client);
 
-        // Сразу обновляем _NET_CLIENT_LIST и WM_STATE = 0 до перерисовки и смены фокуса,
-        // чтобы nsbridge и панель мгновенно убрали окно из таскбара.
         self.wm.set_client_wm_state(client, 0);
         self.wm.update_client_list(&self.order);
 

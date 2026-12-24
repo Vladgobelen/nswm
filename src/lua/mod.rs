@@ -1,4 +1,4 @@
-//! Движок Lua-виджетов для `nswm`: загрузка виджетов и построение декораций.
+//! Движок Lua-виджетов для `nswm`: единый `Rc<Lua>` + изоляция `_ENV` на каждый виджет.
 
 pub mod api;
 pub mod field_builder;
@@ -12,6 +12,8 @@ use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value};
 use nstk::field::Field;
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::Window;
+
+use crate::theme::WmTheme;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Padding {
@@ -89,7 +91,7 @@ pub struct WinSnapshot {
 }
 
 pub struct LuaWidgetEngine {
-    pub lua: Lua,
+    pub lua: Rc<Lua>,
     pub widgets: Vec<(String, Table)>,
     pub queue: Rc<RefCell<Vec<WmCommand>>>,
     pub callback_queue: Rc<RefCell<Vec<Function>>>,
@@ -98,7 +100,7 @@ pub struct LuaWidgetEngine {
 
 impl LuaWidgetEngine {
     pub fn new(workarea: Rect, screen: (i32, i32)) -> Result<Self, Box<dyn std::error::Error>> {
-        let lua = Lua::new();
+        let lua = Rc::new(Lua::new());
         let queue = Rc::new(RefCell::new(Vec::new()));
         let callback_queue = Rc::new(RefCell::new(Vec::new()));
         let rules_cache = Rc::new(RefCell::new(HashMap::new()));
@@ -120,6 +122,14 @@ impl LuaWidgetEngine {
         };
         engine.load_all_widgets();
         Ok(engine)
+    }
+
+    pub fn reload_theme(&self, th: &WmTheme) {
+        if let Ok(wm) = self.lua.globals().get::<Table>("wm") {
+            if let Ok(tbl) = api::build_theme_table(&self.lua, th) {
+                let _ = wm.set("_theme", tbl);
+            }
+        }
     }
 
     pub fn update_metrics(&self, workarea: Rect, screen: (i32, i32)) {
@@ -179,15 +189,31 @@ impl LuaWidgetEngine {
             if !script.exists() {
                 continue;
             }
-            if let Ok(code) = std::fs::read_to_string(&script) {
-                match self.lua.load(&code).set_name(&id).eval::<Table>() {
-                    Ok(tbl) => {
-                        eprintln!("[nswm][lua] loaded widget '{}'", id);
-                        self.widgets.push((id, tbl));
-                    }
-                    Err(e) => {
-                        eprintln!("[nswm][lua] error loading '{}': {e}", id);
-                    }
+            let Ok(code) = std::fs::read_to_string(&script) else {
+                continue;
+            };
+
+            let Ok(env) = self.lua.create_table() else {
+                continue;
+            };
+            if let Ok(meta) = self.lua.create_table() {
+                let _ = meta.set("__index", self.lua.globals());
+                env.set_metatable(Some(meta));
+            }
+
+            match self
+                .lua
+                .load(&code)
+                .set_name(&id)
+                .set_environment(env)
+                .eval::<Table>()
+            {
+                Ok(tbl) => {
+                    eprintln!("[nswm][lua] loaded widget '{}'", id);
+                    self.widgets.push((id, tbl));
+                }
+                Err(e) => {
+                    eprintln!("[nswm][lua] error loading '{}': {e}", id);
                 }
             }
         }
