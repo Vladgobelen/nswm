@@ -1,17 +1,15 @@
 //! Подключение к X11, захват управления WM и атомы EWMH/ICCCM.
 
 pub mod actions;
-pub mod cursors;
 pub mod ewmh;
 pub mod frame;
 
+use nstk::x11::Cursors;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, GrabMode, ModMask, Window,
 };
 use x11rb::rust_connection::RustConnection;
-
-use cursors::Cursors;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Atoms {

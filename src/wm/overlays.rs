@@ -1,13 +1,12 @@
-//! Всплывающие контекстные меню (`PopupMenu`) и диалоговые окна Lua-виджетов.
+//! Всплывающие контекстные меню (`PopupMenu`) и диалоговые окна (`PopupWindow`) Lua-виджетов.
 
 use std::rc::Rc;
 
 use mlua::RegistryKey;
 use nstk::color::Color;
-use nstk::field::{Field, Invalidate};
 use nstk::geometry::Rect;
 use nstk::popup_menu::{MenuActionKind, PopupMenu, PopupMenuItem, PopupStyle};
-use nstk::x11::window::WindowType;
+use nstk::popup_window::{PopupWindow, PopupWindowStyle};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
 
@@ -89,36 +88,34 @@ impl WindowManager {
     }
 
     pub fn open_lua_dialog(&mut self, name: String, key: RegistryKey) {
-        let wm_th = WmTheme::load_current();
-        let mut is_new = false;
+        if let Some(mut old) = self.dialogs.remove(&name) {
+            old.close();
+        }
 
-        let mut dlg = if let Some(mut existing) = self.dialogs.remove(&name) {
-            existing.clear_children();
-            existing
-        } else {
-            is_new = true;
-            match Field::window_with_type(
-                Rc::clone(&self.x11_tk),
-                WindowType::PopupMenu,
-                false,
-                0,
-                0,
-                380,
-                300,
-            ) {
-                Ok(f) => f,
-                Err(_) => return,
-            }
+        let wm_th = WmTheme::load_current();
+        let win_style = PopupWindowStyle {
+            bg: Color(wm_th.panel_bg),
+            border: Color(wm_th.border),
+            border_width: 1,
+            radius: (6, 6, 6, 6),
         };
 
-        dlg.set_bg(Some(Color(wm_th.panel_bg)));
-        dlg.set_border(Some(Color(wm_th.border)));
-        dlg.set_border_width(1);
-        dlg.set_border_radius(6);
+        let mut dlg = match PopupWindow::new(
+            Rc::clone(&self.x11_tk),
+            0,
+            0,
+            380,
+            300,
+            false,
+            win_style,
+        ) {
+            Ok(w) => w,
+            Err(_) => return,
+        };
 
         let Some((sx, sy, dw, dh)) = self
             .lua_engine
-            .build_dialog_from_key(key, 380, 300, &mut dlg)
+            .build_dialog_from_key(key, 380, 300, &mut dlg.field)
         else {
             return;
         };
@@ -143,15 +140,9 @@ impl WindowManager {
         let dx = raw_x.clamp(self.workarea.x, max_x);
         let dy = raw_y.clamp(self.workarea.y, max_y);
 
-        dlg.set_position(dx, dy);
-        dlg.set_size(dw, dh);
-        let _ = dlg.apply_geometry();
-        dlg.layout(Rect::new(0, 0, dw, dh));
-        dlg.invalidate(Invalidate::Recursive);
-
-        if is_new {
-            let _ = dlg.show();
-        }
+        dlg.field.set_position(dx, dy);
+        dlg.field.set_size(dw, dh);
+        let _ = dlg.open();
 
         if let Some(did) = dlg.window_id() {
             let _ = self.wm.conn.configure_window(
@@ -161,9 +152,7 @@ impl WindowManager {
             let _ = self.wm.conn.flush();
         }
 
-        dlg.render(&self.theme);
-        dlg.clear_dirty();
-
+        dlg.render_if_dirty(&self.theme);
         self.dialogs.insert(name, dlg);
     }
 }

@@ -4,7 +4,6 @@ pub mod keyboard;
 pub mod pointer;
 pub mod window;
 
-use nstk::field::Invalidate;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{Allow, ConnectionExt as _};
 use x11rb::protocol::Event;
@@ -55,21 +54,21 @@ impl WindowManager {
             }
         }
 
-        // 2. Диалоговые окна виджетов (Настройки окна, Alt+Tab и др.)
+        // 2. Диалоговые окна виджетов (PopupWindow из nstk)
         if !self.dialogs.is_empty() {
             let mut matched_key = None;
             match &ev {
                 Event::ButtonPress(e) => {
                     let (ax, ay) = (e.root_x as i32, e.root_y as i32);
                     for (k, dlg) in &self.dialogs {
-                        if dlg.window_id() == Some(e.event) || dlg.rect().contains(ax, ay) {
+                        if dlg.window_id() == Some(e.event) || dlg.contains(ax, ay) {
                             matched_key = Some(k.clone());
                             break;
                         }
                     }
                     if matched_key.is_none() && self.dialogs.contains_key("alt_tab") {
-                        if let Some(dlg) = self.dialogs.remove("alt_tab") {
-                            let _ = dlg.hide();
+                        if let Some(mut dlg) = self.dialogs.remove("alt_tab") {
+                            dlg.close();
                         }
                         self.ungrab_keyboard();
                     }
@@ -77,7 +76,7 @@ impl WindowManager {
                 Event::ButtonRelease(e) => {
                     let (ax, ay) = (e.root_x as i32, e.root_y as i32);
                     for (k, dlg) in &self.dialogs {
-                        if dlg.window_id() == Some(e.event) || dlg.rect().contains(ax, ay) {
+                        if dlg.window_id() == Some(e.event) || dlg.contains(ax, ay) {
                             matched_key = Some(k.clone());
                             break;
                         }
@@ -86,7 +85,7 @@ impl WindowManager {
                 Event::MotionNotify(e) => {
                     let (ax, ay) = (e.root_x as i32, e.root_y as i32);
                     for (k, dlg) in &self.dialogs {
-                        if dlg.window_id() == Some(e.event) || dlg.rect().contains(ax, ay) {
+                        if dlg.window_id() == Some(e.event) || dlg.contains(ax, ay) {
                             matched_key = Some(k.clone());
                             break;
                         }
@@ -100,9 +99,9 @@ impl WindowManager {
                         }
                     }
                 }
-                Event::MapNotify(e) => {
+                Event::LeaveNotify(e) => {
                     for (k, dlg) in &self.dialogs {
-                        if dlg.window_id() == Some(e.window) {
+                        if dlg.window_id() == Some(e.event) {
                             matched_key = Some(k.clone());
                             break;
                         }
@@ -116,32 +115,15 @@ impl WindowManager {
                     let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
                     let _ = self.wm.conn.flush();
                 }
+                let mut should_remove = false;
                 if let Some(dlg) = self.dialogs.get_mut(&k) {
-                    match &ev {
-                        Event::ButtonPress(e) => {
-                            let (ax, ay) = (e.root_x as i32, e.root_y as i32);
-                            let (lx, ly) = (ax - dlg.x, ay - dlg.y);
-                            let _ = dlg.handle_press(lx, ly, e.detail);
-                            let _ = dlg.handle_click(lx, ly, e.detail);
-                        }
-                        Event::MotionNotify(e) => {
-                            let (ax, ay) = (e.root_x as i32, e.root_y as i32);
-                            let (lx, ly) = (ax - dlg.x, ay - dlg.y);
-                            let _ = dlg.handle_hover(lx, ly);
-                        }
-                        Event::ButtonRelease(e) => {
-                            let (ax, ay) = (e.root_x as i32, e.root_y as i32);
-                            dlg.handle_release(e.detail, ax, ay, Some(&self.theme));
-                        }
-                        Event::Expose(_) | Event::MapNotify(_) => {
-                            dlg.invalidate(Invalidate::Recursive);
-                        }
-                        _ => {}
+                    dlg.handle_event(&ev, &self.theme);
+                    if !dlg.is_open() {
+                        should_remove = true;
                     }
-                    if dlg.is_dirty() {
-                        dlg.render(&self.theme);
-                        dlg.clear_dirty();
-                    }
+                }
+                if should_remove {
+                    self.dialogs.remove(&k);
                 }
                 self.flush_lua_commands();
                 return;

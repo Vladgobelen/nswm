@@ -17,9 +17,10 @@ use std::time::Instant;
 
 use mlua::RegistryKey;
 use nstk::buffer::PixelBuffer;
-use nstk::field::{Field, Theme};
+use nstk::field::Theme;
 use nstk::geometry::Rect;
 use nstk::popup_menu::PopupMenu;
+use nstk::popup_window::PopupWindow;
 use nstk::x11::X11Backend;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
@@ -46,7 +47,7 @@ pub struct WindowManager {
     pub active_popup: Option<PopupMenu>,
     pub popup_fired_key: Rc<RefCell<Option<RegistryKey>>>,
     pub popup_keys: Vec<RegistryKey>,
-    pub dialogs: HashMap<String, Field>,
+    pub dialogs: HashMap<String, PopupWindow>,
 }
 
 impl WindowManager {
@@ -142,8 +143,8 @@ impl Drop for WindowManager {
         if let Some(mut popup) = self.active_popup.take() {
             popup.close();
         }
-        for (_, dlg) in self.dialogs.drain() {
-            let _ = dlg.hide();
+        for (_, mut dlg) in self.dialogs.drain() {
+            dlg.close();
         }
 
         let all_clients: Vec<Window> = self.order.clone();

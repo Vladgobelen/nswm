@@ -138,8 +138,8 @@ impl WindowManager {
                         self.open_lua_dialog(name, key);
                     }
                     WmCommand::CloseDialog(name) => {
-                        if let Some(dlg) = self.dialogs.remove(&name) {
-                            let _ = dlg.hide();
+                        if let Some(mut dlg) = self.dialogs.remove(&name) {
+                            dlg.close();
                         }
                     }
                 }

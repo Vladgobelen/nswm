@@ -26,12 +26,6 @@ impl WindowManager {
         let ry = e.root_y as i32;
         self.lua_engine.update_cursor(rx, ry);
 
-        let hit_win = if e.event == self.wm.root && e.child != x11rb::NONE {
-            e.child
-        } else {
-            e.event
-        };
-
         let by_event = self.resolve_client(e.event);
         let by_child = if e.child != x11rb::NONE {
             self.resolve_client(e.child)
@@ -41,44 +35,7 @@ impl WindowManager {
         let by_pt = self.client_at_point(rx, ry);
         let resolved = by_child.or(by_event).or(by_pt);
 
-        eprintln!(
-            "[MPV-MULTI-TRACE:PRESS] time={} btn={} root=({},{}) e.event=0x{:x} e.child=0x{:x} hit_win=0x{:x} | by_event={:?} by_child={:?} by_pt={:?} -> resolved={:?} | active={:?}",
-            e.time,
-            e.detail,
-            rx,
-            ry,
-            e.event,
-            e.child,
-            hit_win,
-            by_event.map(|w| format!("0x{:x}", w)),
-            by_child.map(|w| format!("0x{:x}", w)),
-            by_pt.map(|w| format!("0x{:x}", w)),
-            resolved.map(|w| format!("0x{:x}", w)),
-            self.active.map(|w| format!("0x{:x}", w)),
-        );
-
-        for (idx, &wid) in self.order.iter().enumerate() {
-            if let Some(c) = self.clients.get(&wid) {
-                eprintln!(
-                    "[MPV-MULTI-TRACE:STACK]   order[{}] win=0x{:x} frame=0x{:x} class='{}' rect=({},{},{}x{}) focused={} above={} borderless={} hidden={}",
-                    idx,
-                    wid,
-                    c.frame_win,
-                    c.class,
-                    c.rect.x,
-                    c.rect.y,
-                    c.rect.w,
-                    c.rect.h,
-                    c.focused,
-                    c.above,
-                    c.borderless,
-                    c.hidden
-                );
-            }
-        }
-
         let Some(client) = resolved else {
-            eprintln!("[MPV-MULTI-TRACE:PRESS] resolved=None -> Allow::REPLAY_POINTER");
             let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, e.time);
             let _ = self.wm.conn.flush();
             return;
@@ -102,29 +59,15 @@ impl WindowManager {
         };
 
         if !was_active {
-            eprintln!(
-                "[MPV-MULTI-TRACE:PRESS] switching focus {:?} -> 0x{:x} (in_padding={})",
-                self.active.map(|w| format!("0x{:x}", w)),
-                client,
-                in_padding
-            );
             self.focus_window(client);
             let mode = if in_padding {
                 Allow::ASYNC_POINTER
             } else {
                 Allow::REPLAY_POINTER
             };
-            eprintln!(
-                "[MPV-MULTI-TRACE:PRESS] allow_events({:?}, time={})",
-                mode, e.time
-            );
             let _ = self.wm.conn.allow_events(mode, e.time);
             let _ = self.wm.conn.flush();
         } else {
-            eprintln!(
-                "[MPV-MULTI-TRACE:PRESS] already active 0x{:x} -> Allow::ASYNC_POINTER",
-                client
-            );
             let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, e.time);
             let _ = self.wm.conn.flush();
         }
@@ -171,17 +114,7 @@ impl WindowManager {
 
                 for (zone, cname) in mc.cursor_zones.iter().rev() {
                     if zone.contains(lx, ly) {
-                        target_cursor = match cname.as_str() {
-                            "left" => self.wm.cursors.left,
-                            "right" => self.wm.cursors.right,
-                            "top" => self.wm.cursors.top,
-                            "bottom" => self.wm.cursors.bottom,
-                            "top_left" => self.wm.cursors.top_left,
-                            "top_right" => self.wm.cursors.top_right,
-                            "bottom_left" => self.wm.cursors.bottom_left,
-                            "bottom_right" => self.wm.cursors.bottom_right,
-                            _ => self.wm.cursors.normal,
-                        };
+                        target_cursor = self.wm.cursors.by_name(cname);
                         break;
                     }
                 }
