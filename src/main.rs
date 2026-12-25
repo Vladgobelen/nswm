@@ -2,9 +2,7 @@
 //! nswm — минимальный репарентинг-WM для NSDE на базе nstk и Lua-виджетов.
 
 mod lua;
-mod proc;
 mod store;
-mod theme;
 mod wm;
 mod x11;
 
@@ -18,11 +16,10 @@ use nstk::field::{Field, Theme};
 use nstk::font::Font;
 use nstk::x11::window::WindowType;
 use nstk::x11::X11Backend;
-use nstk::DirWatcher;
+use nstk::{DeTheme, DirWatcher};
 use x11rb::connection::Connection;
 
 use lua::LuaWidgetEngine;
-use theme::WmTheme;
 use wm::WindowManager;
 use x11::X11Wm;
 
@@ -53,7 +50,7 @@ fn load_theme() -> Result<Theme, Box<dyn std::error::Error>> {
         }
     }
     let font = font.ok_or("No suitable TTF font found for nswm titlebars")?;
-    let wm_th = WmTheme::load_current();
+    let wm_th = DeTheme::load_current();
     Ok(Theme {
         bg: Color(wm_th.panel_bg),
         fg: Color(wm_th.panel_fg),
@@ -86,9 +83,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let lua_engine = LuaWidgetEngine::new(workarea, (wm_x11.screen_w, wm_x11.screen_h))?;
 
     let mut manager = WindowManager::new(wm_x11, Rc::clone(&tk_x11), theme, lua_engine);
+    manager.flush_lua_commands();
     manager.manage_existing_windows();
 
-    let theme_watcher = theme::settings_path()
+    let theme_watcher = nstk::de_theme::settings_path()
         .parent()
         .and_then(|dir| DirWatcher::new(dir).ok());
 
@@ -137,7 +135,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(ref dw) = theme_watcher {
                 dw.drain();
             }
-            let wm_th = WmTheme::load_current();
+            let wm_th = DeTheme::load_current();
             manager.theme.bg = Color(wm_th.panel_bg);
             manager.theme.fg = Color(wm_th.panel_fg);
             manager.lua_engine.reload_theme(&wm_th);

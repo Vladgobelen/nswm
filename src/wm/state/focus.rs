@@ -45,32 +45,9 @@ impl WindowManager {
             popup.close();
         }
 
-        let Some(info) = self
-            .clients
-            .get(&client)
-            .map(|c| (c.class.clone(), c.title.clone(), c.frame_win, c.hidden, c.rect, c.above))
-        else {
-            eprintln!(
-                "[MPV-MULTI-TRACE:FOCUS] client 0x{:x} NOT FOUND",
-                client
-            );
+        if !self.clients.contains_key(&client) {
             return;
-        };
-
-        eprintln!(
-            "[MPV-MULTI-TRACE:FOCUS] focus_window client=0x{:x} frame=0x{:x} class='{}' title='{}' hidden={} above={} rect=({},{},{}x{}) prev_active={:?}",
-            client,
-            info.2,
-            info.0,
-            info.1,
-            info.3,
-            info.5,
-            info.4.x,
-            info.4.y,
-            info.4.w,
-            info.4.h,
-            self.active.map(|w| format!("0x{:x}", w))
-        );
+        }
 
         self.order.retain(|&w| w != client);
         self.order.push(client);
@@ -97,10 +74,6 @@ impl WindowManager {
                 continue;
             }
             if let Some(omc) = self.clients.get_mut(&other_id) {
-                eprintln!(
-                    "[MPV-MULTI-TRACE:FOCUS]   grab_frame_click on other client=0x{:x} frame=0x{:x} class='{}'",
-                    other_id, omc.frame_win, omc.class
-                );
                 self.wm.grab_frame_click(omc.frame_win);
                 if omc.focused || prev == Some(other_id) {
                     omc.focused = false;
@@ -125,10 +98,6 @@ impl WindowManager {
         if let Some(mc) = self.clients.get_mut(&client) {
             let was_focused = mc.focused;
             mc.focused = true;
-            eprintln!(
-                "[MPV-MULTI-TRACE:FOCUS]   ungrab_frame_click on active client=0x{:x} frame=0x{:x} was_focused={}",
-                client, mc.frame_win, was_focused
-            );
             self.wm.ungrab_frame_click(mc.frame_win);
             if !was_focused {
                 mc.rebuild_decorations(
@@ -155,9 +124,6 @@ impl WindowManager {
             .unwrap_or((false, false));
 
         if !cur_fs {
-            // Поднимаем остальные above-окна в порядке MRU (self.order),
-            // а если текущее окно тоже above — поднимаем его ПОСЛЕ них,
-            // чтобы кликнутое окно не перекрывалось другим above-окном.
             for &wid in &self.order {
                 if wid == client {
                     continue;

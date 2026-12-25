@@ -1,98 +1,22 @@
 //! Движок Lua-виджетов для `nswm` поверх единого `nstk::lua`.
 
 pub mod api;
+pub mod dispatch;
+pub mod types;
+
+pub use types::{Padding, PopupItemSpec, RuleSnapshot, WinSnapshot, WmCommand};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value};
+use mlua::{Function, Lua, RegistryKey, Table, Value};
 use nstk::field::Field;
 use nstk::geometry::Rect;
 use nstk::lua::{build_field, create_engine, create_isolated_env, load_chunk_isolated, BuildContext};
+use nstk::DeTheme;
 use x11rb::protocol::xproto::Window;
-
-use crate::theme::WmTheme;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Padding {
-    pub left: i32,
-    pub top: i32,
-    pub right: i32,
-    pub bottom: i32,
-}
-
-impl Padding {
-    pub const ZERO: Self = Self { left: 0, top: 0, right: 0, bottom: 0 };
-}
-
-#[derive(Debug, Clone)]
-pub struct RuleSnapshot {
-    pub app_key: String,
-    pub x: Option<i32>,
-    pub y: Option<i32>,
-    pub w: Option<i32>,
-    pub h: Option<i32>,
-    pub maximized: bool,
-    pub borderless: bool,
-    pub above: bool,
-    pub remember_geometry: bool,
-}
-
-#[derive(Debug)]
-pub struct PopupItemSpec {
-    pub label: String,
-    pub shortcut: Option<String>,
-    pub is_separator: bool,
-    pub on_click: Option<RegistryKey>,
-}
-
-#[derive(Debug)]
-pub enum WmCommand {
-    Focus(Window),
-    Close(Window),
-    Minimize(Window),
-    ToggleMaximize(Window),
-    SetFullscreen(Window, bool),
-    ToggleAbove(Window),
-    SetBorderless(Window, bool),
-    SetPadding(Window, Padding),
-    MoveResize(Window, Rect),
-    BeginMove(Window),
-    BeginResize(Window, String),
-    GrabPointer(String),
-    UngrabPointer,
-    GrabKeyboard,
-    UngrabKeyboard,
-    SaveGeometry(Window),
-    RefreshDecorations(Window),
-    SetRuleBool(Window, String, bool),
-    ResetRule(Window),
-    EmitEvent(String, Vec<RegistryKey>),
-    OpenPopup(i32, i32, Vec<PopupItemSpec>),
-    OpenDialog(String, RegistryKey),
-    CloseDialog(String),
-}
-
-#[derive(Debug, Clone)]
-pub struct WinSnapshot {
-    pub id: Window,
-    pub title: String,
-    pub class: String,
-    pub exe_path: String,
-    pub x: i32,
-    pub y: i32,
-    pub w: i32,
-    pub h: i32,
-    pub focused: bool,
-    pub hidden: bool,
-    pub maximized: bool,
-    pub fullscreen: bool,
-    pub above: bool,
-    pub borderless: bool,
-    pub padding: Padding,
-}
 
 pub struct LuaWidgetEngine {
     pub lua: Rc<Lua>,
@@ -126,7 +50,7 @@ impl LuaWidgetEngine {
         Ok(engine)
     }
 
-    pub fn reload_theme(&self, th: &WmTheme) {
+    pub fn reload_theme(&self, th: &DeTheme) {
         if let Ok(wm) = self.lua.globals().get::<Table>("wm") {
             if let Ok(tbl) = api::build_theme_table(&self.lua, th) {
                 let _ = wm.set("_theme", tbl);
@@ -274,119 +198,6 @@ impl LuaWidgetEngine {
 
         let _ = self.lua.remove_registry_value(key);
         Some((x, y, dw, dh))
-    }
-
-    pub fn on_window_open_single(&self, widget_idx: usize, win: &WinSnapshot) {
-        if win.borderless {
-            return;
-        }
-        let Some((id, tbl)) = self.widgets.get(widget_idx) else {
-            return;
-        };
-        let Ok(func) = tbl.get::<Function>("on_window_open") else {
-            return;
-        };
-        let Ok(wt) = api::win_to_lua(&self.lua, win) else {
-            return;
-        };
-        if let Err(e) = func.call::<()>(wt) {
-            eprintln!("[nswm][lua:{}] on_window_open error: {e}", id);
-        }
-    }
-
-    pub fn on_pointer_motion(&self, rx: i32, ry: i32) {
-        for (id, tbl) in &self.widgets {
-            if let Ok(func) = tbl.get::<Function>("on_pointer_motion") {
-                if let Err(e) = func.call::<()>((rx, ry)) {
-                    eprintln!("[nswm][lua:{}] on_pointer_motion error: {e}", id);
-                }
-            }
-        }
-    }
-
-    pub fn on_pointer_release(&self, rx: i32, ry: i32, button: u8) {
-        for (id, tbl) in &self.widgets {
-            if let Ok(func) = tbl.get::<Function>("on_pointer_release") {
-                if let Err(e) = func.call::<()>((rx, ry, button)) {
-                    eprintln!("[nswm][lua:{}] on_pointer_release error: {e}", id);
-                }
-            }
-        }
-    }
-
-    pub fn on_hotkey(&self, name: &str) -> bool {
-        let mut handled = false;
-        for (id, tbl) in &self.widgets {
-            if let Ok(func) = tbl.get::<Function>("on_hotkey") {
-                match func.call::<Value>(name) {
-                    Ok(Value::Boolean(true)) => handled = true,
-                    Err(e) => eprintln!("[nswm][lua:{}] on_hotkey error: {e}", id),
-                    _ => {}
-                }
-            }
-        }
-        handled
-    }
-
-    pub fn on_key_press(&self, keycode: u8, state: u16) -> bool {
-        let mut handled = false;
-        for (id, tbl) in &self.widgets {
-            if let Ok(func) = tbl.get::<Function>("on_key_press") {
-                match func.call::<Value>((keycode, state)) {
-                    Ok(Value::Boolean(true)) => handled = true,
-                    Err(e) => eprintln!("[nswm][lua:{}] on_key_press error: {e}", id),
-                    _ => {}
-                }
-            }
-        }
-        handled
-    }
-
-    pub fn on_key_release(&self, keycode: u8, state: u16) -> bool {
-        let mut handled = false;
-        for (id, tbl) in &self.widgets {
-            if let Ok(func) = tbl.get::<Function>("on_key_release") {
-                match func.call::<Value>((keycode, state)) {
-                    Ok(Value::Boolean(true)) => handled = true,
-                    Err(e) => eprintln!("[nswm][lua:{}] on_key_release error: {e}", id),
-                    _ => {}
-                }
-            }
-        }
-        handled
-    }
-
-    pub fn dispatch_custom_event(&self, name: &str, keys: Vec<RegistryKey>) {
-        let mut vals = Vec::with_capacity(keys.len());
-        for k in &keys {
-            if let Ok(v) = self.lua.registry_value::<Value>(k) {
-                vals.push(v);
-            }
-        }
-        for k in keys {
-            let _ = self.lua.remove_registry_value(k);
-        }
-
-        for (id, tbl) in &self.widgets {
-            if let Ok(func) = tbl.get::<Function>("on_event") {
-                let mut mv = MultiValue::new();
-                mv.push_back(Value::String(self.lua.create_string(name).unwrap()));
-                for v in &vals {
-                    mv.push_back(v.clone());
-                }
-                if let Err(e) = func.call::<()>(mv) {
-                    eprintln!("[nswm][lua:{}] on_event('{}') error: {e}", id, name);
-                }
-            }
-        }
-    }
-
-    pub fn invoke_registry_fn(&self, key: &RegistryKey) {
-        if let Ok(func) = self.lua.registry_value::<Function>(key) {
-            if let Err(e) = func.call::<()>(()) {
-                eprintln!("[nswm][lua] popup item callback error: {e}");
-            }
-        }
     }
 
     pub fn drain_commands(&self) -> Vec<WmCommand> {

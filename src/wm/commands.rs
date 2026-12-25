@@ -91,6 +91,7 @@ impl WindowManager {
             for cmd in cmds {
                 match cmd {
                     WmCommand::Focus(id) => self.focus_window(id),
+                    WmCommand::FocusNext => self.focus_next(),
                     WmCommand::Close(id) => self.wm.close_client(id),
                     WmCommand::Minimize(id) => self.minimize_window(id),
                     WmCommand::ToggleMaximize(id) => self.toggle_maximize(id),
@@ -105,6 +106,7 @@ impl WindowManager {
                     WmCommand::UngrabPointer => self.ungrab_pointer(),
                     WmCommand::GrabKeyboard => self.grab_keyboard(),
                     WmCommand::UngrabKeyboard => self.ungrab_keyboard(),
+                    WmCommand::BindHotkeys(bindings) => self.wm.set_hotkeys(&bindings),
                     WmCommand::SaveGeometry(id) => {
                         if let Some(mc) = self.clients.get(&id) {
                             self.store.update_geometry(

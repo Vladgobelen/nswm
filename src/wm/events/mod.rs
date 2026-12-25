@@ -1,5 +1,6 @@
 //! Диспетчер событий X11 для оконного менеджера.
 
+pub mod ewmh;
 pub mod keyboard;
 pub mod pointer;
 pub mod window;
@@ -12,7 +13,6 @@ use crate::wm::WindowManager;
 
 impl WindowManager {
     pub fn handle_event(&mut self, ev: Event) {
-        // 1. Всплывающее меню (PopupMenu)
         if self.active_popup.is_some() {
             if let Event::ButtonPress(e) = &ev {
                 let rx = e.root_x as i32;
@@ -27,7 +27,10 @@ impl WindowManager {
                         m.close();
                     }
                     let _ = self.x11_tk.ungrab_pointer();
-                    let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
+                    let _ = self
+                        .wm
+                        .conn
+                        .allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
                     let _ = self.wm.conn.flush();
                     self.flush_lua_commands();
                     return;
@@ -46,7 +49,10 @@ impl WindowManager {
                 if closed {
                     self.active_popup = None;
                     let _ = self.x11_tk.ungrab_pointer();
-                    let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
+                    let _ = self
+                        .wm
+                        .conn
+                        .allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
                     let _ = self.wm.conn.flush();
                 }
                 self.flush_lua_commands();
@@ -54,7 +60,6 @@ impl WindowManager {
             }
         }
 
-        // 2. Диалоговые окна виджетов (PopupWindow из nstk)
         if !self.dialogs.is_empty() {
             let mut matched_key = None;
             match &ev {
@@ -112,7 +117,10 @@ impl WindowManager {
 
             if let Some(k) = matched_key {
                 if let Event::ButtonPress(_) = &ev {
-                    let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
+                    let _ = self
+                        .wm
+                        .conn
+                        .allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
                     let _ = self.wm.conn.flush();
                 }
                 let mut should_remove = false;
@@ -130,7 +138,6 @@ impl WindowManager {
             }
         }
 
-        // 3. Основные события WM
         match ev {
             Event::MapRequest(e) => {
                 if self.should_manage(e.window) {

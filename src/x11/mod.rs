@@ -55,7 +55,7 @@ impl X11Wm {
         let cursors = Cursors::load(&conn)?;
         cursors.apply(&conn, root, cursors.normal);
 
-        let mut wm = Self {
+        let wm = Self {
             conn,
             screen_num,
             root,
@@ -65,7 +65,6 @@ impl X11Wm {
             cursors,
             hotkeys: WmHotkeys::default(),
         };
-        wm.bind_default_hotkeys();
         wm.conn.flush()?;
         Ok(wm)
     }

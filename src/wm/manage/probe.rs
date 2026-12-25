@@ -3,7 +3,6 @@
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 
-use crate::proc;
 use crate::wm::WindowManager;
 
 pub(super) struct ClientSpec {
@@ -21,21 +20,17 @@ pub(super) struct ClientSpec {
 
 impl WindowManager {
     pub(super) fn probe_client(&self, client: Window, _is_existing: bool) -> Option<ClientSpec> {
-        let Some(geom) = self
+        let geom = self
             .wm
             .conn
             .get_geometry(client)
             .ok()
-            .and_then(|c| c.reply().ok())
-        else {
-            eprintln!("[nswm][manage] get_geometry failed for win=0x{:x}", client);
-            return None;
-        };
+            .and_then(|c| c.reply().ok())?;
 
         let pid = self.wm.prop_u32(client, self.wm.atoms.net_wm_pid);
         let (exe_path, _) = match pid {
-            Some(p) => proc::resolve_exe(p),
-            None => (String::new(), proc::BinaryKind::Unknown),
+            Some(p) => nstk::resolve_exe(p),
+            None => (String::new(), nstk::BinaryKind::Unknown),
         };
         let (_inst, class) = self.wm.prop_wm_class(client);
         let app_key = if !exe_path.is_empty() {
@@ -127,11 +122,6 @@ impl WindowManager {
         fy = fy.clamp(
             self.workarea.y,
             (self.workarea.y + self.workarea.h - fh).max(self.workarea.y),
-        );
-
-        eprintln!(
-            "[nswm][manage] win=0x{:x} class='{}' app_key='{}' geom=({},{},{}x{}) -> frame=({},{},{}x{}) saved={:?}",
-            client, class, app_key, geom.x, geom.y, geom.width, geom.height, fx, fy, fw, fh, saved
         );
 
         Some(ClientSpec {

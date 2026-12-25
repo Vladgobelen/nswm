@@ -7,11 +7,11 @@ use nstk::color::Color;
 use nstk::geometry::Rect;
 use nstk::popup_menu::{MenuActionKind, PopupMenu, PopupMenuItem, PopupStyle};
 use nstk::popup_window::{PopupWindow, PopupWindowStyle};
+use nstk::DeTheme;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
 
 use crate::lua::PopupItemSpec;
-use crate::theme::WmTheme;
 
 use super::WindowManager;
 
@@ -41,10 +41,7 @@ impl WindowManager {
             let idx = key_slots.len();
             key_slots.push(spec.on_click);
 
-            let mut item = PopupMenuItem::new(
-                spec.label,
-                MenuActionKind::Run(idx.to_string()),
-            );
+            let mut item = PopupMenuItem::new(spec.label, MenuActionKind::Run(idx.to_string()));
             if let Some(sc) = spec.shortcut {
                 item = item.with_shortcut(sc);
             }
@@ -52,7 +49,7 @@ impl WindowManager {
         }
 
         let fired_cell = Rc::clone(&self.popup_fired_key);
-        let wm_th = WmTheme::load_current();
+        let wm_th = DeTheme::load_current();
         let style = PopupStyle {
             bg: Color(wm_th.panel_bg),
             bg_hover: Color(wm_th.button_hover),
@@ -92,7 +89,7 @@ impl WindowManager {
             old.close();
         }
 
-        let wm_th = WmTheme::load_current();
+        let wm_th = DeTheme::load_current();
         let win_style = PopupWindowStyle {
             bg: Color(wm_th.panel_bg),
             border: Color(wm_th.border),

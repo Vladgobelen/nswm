@@ -7,16 +7,14 @@ use x11rb::protocol::xproto::{ConnectionExt as _, EventMask, GrabMode, ModMask, 
 
 use super::X11Wm;
 
+pub type WmHotkeys = Hotkeys<()>;
+
 impl X11Wm {
-    pub fn bind_default_hotkeys(&mut self) {
-        let mut defaults = HashMap::new();
-        defaults.insert("alt_tab".to_string(), "Alt+Tab".to_string());
-        defaults.insert("alt_shift_tab".to_string(), "Alt+Shift+Tab".to_string());
-        defaults.insert("alt_f3".to_string(), "Alt+F3".to_string());
-        defaults.insert("alt_f4".to_string(), "Alt+F4".to_string());
-        defaults.insert("alt_space".to_string(), "Alt+Space".to_string());
-        defaults.insert("alt_b".to_string(), "Alt+B".to_string());
-        self.hotkeys.bind_owner(&self.conn, self.root, (), &defaults);
+    pub fn set_hotkeys(&mut self, bindings: &HashMap<String, String>) {
+        self.hotkeys.clear(&self.conn, self.root);
+        if !bindings.is_empty() {
+            self.hotkeys.bind_owner(&self.conn, self.root, (), bindings);
+        }
     }
 
     pub fn grab_frame_click(&self, frame_win: Window) {
@@ -43,5 +41,3 @@ impl X11Wm {
         }
     }
 }
-
-pub type WmHotkeys = Hotkeys<()>;

@@ -1,14 +1,14 @@
-//! Lua API `wm` для виджетов оконного менеджера (без подмены `field` из `nstk`).
+//! Lua API `wm` для виджетов оконного менеджера.
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use mlua::{Function, Lua, Table, Value, Variadic};
 use nstk::geometry::Rect;
+use nstk::DeTheme;
 
-use crate::theme::WmTheme;
-
-use super::{Padding, PopupItemSpec, RuleSnapshot, WinSnapshot, WmCommand};
+use super::types::{Padding, PopupItemSpec, RuleSnapshot, WinSnapshot, WmCommand};
 
 pub fn win_to_lua(lua: &Lua, w: &WinSnapshot) -> mlua::Result<Table> {
     let t = lua.create_table()?;
@@ -36,7 +36,7 @@ pub fn win_to_lua(lua: &Lua, w: &WinSnapshot) -> mlua::Result<Table> {
     Ok(t)
 }
 
-pub fn build_theme_table(lua: &Lua, th: &WmTheme) -> mlua::Result<Table> {
+pub fn build_theme_table(lua: &Lua, th: &DeTheme) -> mlua::Result<Table> {
     let t = lua.create_table()?;
     t.set("use_kde", th.use_kde)?;
     t.set("panel_bg", th.panel_bg)?;
@@ -53,7 +53,7 @@ pub fn build_theme_table(lua: &Lua, th: &WmTheme) -> mlua::Result<Table> {
 pub fn install_wm_api(
     lua: &Lua,
     queue: Rc<RefCell<Vec<WmCommand>>>,
-    rules_cache: Rc<RefCell<std::collections::HashMap<u32, RuleSnapshot>>>,
+    rules_cache: Rc<RefCell<HashMap<u32, RuleSnapshot>>>,
     workarea: Rect,
     screen: (i32, i32),
 ) -> mlua::Result<()> {
@@ -67,7 +67,7 @@ pub fn install_wm_api(
     wm.set("_ptr_x", 0)?;
     wm.set("_ptr_y", 0)?;
     wm.set("_windows", lua.create_table()?)?;
-    wm.set("_theme", build_theme_table(lua, &WmTheme::load_current())?)?;
+    wm.set("_theme", build_theme_table(lua, &DeTheme::load_current())?)?;
 
     wm.set(
         "theme",
@@ -144,6 +144,38 @@ pub fn install_wm_api(
             "set_rule",
             lua.create_function(move |_, (_this, id, key, val): (Table, u32, String, bool)| {
                 q.borrow_mut().push(WmCommand::SetRuleBool(id, key, val));
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let q = Rc::clone(&queue);
+        wm.set(
+            "bind_hotkeys",
+            lua.create_function(move |_, (_this, tbl): (Table, Table)| {
+                let mut map = HashMap::new();
+                for pair in tbl.pairs::<String, String>() {
+                    if let Ok((action, combo)) = pair {
+                        let a = action.trim();
+                        let c = combo.trim();
+                        if !a.is_empty() && !c.is_empty() {
+                            map.insert(a.to_string(), c.to_string());
+                        }
+                    }
+                }
+                q.borrow_mut().push(WmCommand::BindHotkeys(map));
+                Ok(())
+            })?,
+        )?;
+    }
+
+    {
+        let q = Rc::clone(&queue);
+        wm.set(
+            "focus_next",
+            lua.create_function(move |_, _this: Table| {
+                q.borrow_mut().push(WmCommand::FocusNext);
                 Ok(())
             })?,
         )?;
@@ -258,7 +290,12 @@ pub fn install_wm_api(
                 move |_, (_this, id, l, t, r, b): (Table, u32, i32, i32, i32, i32)| {
                     q.borrow_mut().push(WmCommand::SetPadding(
                         id,
-                        Padding { left: l, top: t, right: r, bottom: b },
+                        Padding {
+                            left: l,
+                            top: t,
+                            right: r,
+                            bottom: b,
+                        },
                     ));
                     Ok(())
                 },
