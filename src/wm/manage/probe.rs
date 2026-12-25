@@ -16,6 +16,9 @@ pub(super) struct ClientSpec {
     pub start_max: bool,
     pub start_borderless: bool,
     pub start_above: bool,
+    pub start_below: bool,
+    pub start_skip_taskbar: bool,
+    pub no_focus_on_open: bool,
 }
 
 impl WindowManager {
@@ -58,36 +61,52 @@ impl WindowManager {
             || types.contains(&self.wm.atoms.net_wm_window_type_utility);
 
         let states = self.wm.prop_atoms(client, self.wm.atoms.net_wm_state);
-        let start_fs = states.contains(&self.wm.atoms.net_wm_state_fullscreen);
-
         let saved = self.store.get(&app_key).cloned();
+
+        let start_fs = states.contains(&self.wm.atoms.net_wm_state_fullscreen)
+            || saved.as_ref().map(|r| r.fullscreen).unwrap_or(false);
         let start_max = !start_fs
             && !is_dialog
             && saved.as_ref().map(|r| r.maximized).unwrap_or(false);
         let start_borderless = saved.as_ref().map(|r| r.borderless).unwrap_or(false);
-        let start_above = states.contains(&self.wm.atoms.net_wm_state_above)
-            || saved.as_ref().map(|r| r.above).unwrap_or(false);
+        let start_above = saved.as_ref().map(|r| r.above).unwrap_or(false);
+        let start_below = !start_above && saved.as_ref().map(|r| r.below).unwrap_or(false);
+        let start_skip_taskbar = states.contains(&self.wm.atoms.net_wm_state_skip_taskbar)
+            || saved.as_ref().map(|r| r.skip_taskbar).unwrap_or(false);
+        let no_focus_on_open = saved.as_ref().map(|r| r.no_focus_on_open).unwrap_or(false);
 
         let mut fw = (geom.width as i32).max(200);
         let mut fh = (geom.height as i32).max(120);
         let mut has_saved_size = false;
 
         if let Some(ref r) = saved {
-            if r.remember_geometry {
+            if r.remember_geometry || r.lock_size {
                 if let (Some(sw), Some(sh)) = (r.w, r.h) {
-                    if sw >= 200 && sh >= 120 {
+                    if sw >= 100 && sh >= 80 {
                         fw = sw;
                         fh = sh;
                         has_saved_size = true;
                     }
                 }
             }
+            if let Some(mw) = r.min_w {
+                fw = fw.max(mw);
+            }
+            if let Some(mh) = r.min_h {
+                fh = fh.max(mh);
+            }
+            if let Some(xw) = r.max_w {
+                fw = fw.min(xw);
+            }
+            if let Some(xh) = r.max_h {
+                fh = fh.min(xh);
+            }
         }
 
         let expand_by_padding = !start_borderless && !has_saved_size;
 
         let (mut fx, mut fy) = if let Some(ref r) = saved {
-            if r.remember_geometry {
+            if r.remember_geometry || r.lock_position {
                 if let (Some(sx), Some(sy)) = (r.x, r.y) {
                     (sx, sy)
                 } else if geom.x != 0 || geom.y != 0 {
@@ -135,6 +154,9 @@ impl WindowManager {
             start_max,
             start_borderless,
             start_above,
+            start_below,
+            start_skip_taskbar,
+            no_focus_on_open,
         })
     }
 }

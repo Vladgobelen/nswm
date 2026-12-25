@@ -32,6 +32,7 @@ impl X11Wm {
         let mask = EventMask::BUTTON_PRESS
             | EventMask::BUTTON_RELEASE
             | EventMask::POINTER_MOTION
+            | EventMask::ENTER_WINDOW
             | EventMask::LEAVE_WINDOW
             | EventMask::EXPOSURE
             | EventMask::SUBSTRUCTURE_REDIRECT

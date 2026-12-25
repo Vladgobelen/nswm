@@ -1,4 +1,4 @@
-//! Сохранение и загрузка параметров окон (`~/.config/nswm/windows.json`).
+//! Сохранение и загрузка расширенных правил окон (`~/.config/nswm/windows.json`).
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -16,13 +16,37 @@ pub struct SavedWindowRule {
     #[serde(default)]
     pub h: Option<i32>,
     #[serde(default)]
+    pub min_w: Option<i32>,
+    #[serde(default)]
+    pub min_h: Option<i32>,
+    #[serde(default)]
+    pub max_w: Option<i32>,
+    #[serde(default)]
+    pub max_h: Option<i32>,
+    #[serde(default)]
     pub maximized: bool,
+    #[serde(default)]
+    pub fullscreen: bool,
     #[serde(default)]
     pub borderless: bool,
     #[serde(default)]
     pub above: bool,
+    #[serde(default)]
+    pub below: bool,
+    #[serde(default)]
+    pub skip_taskbar: bool,
     #[serde(default = "default_true")]
     pub remember_geometry: bool,
+    #[serde(default)]
+    pub lock_position: bool,
+    #[serde(default)]
+    pub lock_size: bool,
+    #[serde(default)]
+    pub no_focus_on_open: bool,
+    #[serde(default)]
+    pub focus_stealing_prevention: bool,
+    #[serde(default)]
+    pub focus_follows_mouse: bool,
 }
 
 fn default_true() -> bool {
@@ -36,10 +60,22 @@ impl Default for SavedWindowRule {
             y: None,
             w: None,
             h: None,
+            min_w: None,
+            min_h: None,
+            max_w: None,
+            max_h: None,
             maximized: false,
+            fullscreen: false,
             borderless: false,
             above: false,
+            below: false,
+            skip_taskbar: false,
             remember_geometry: true,
+            lock_position: false,
+            lock_size: false,
+            no_focus_on_open: false,
+            focus_stealing_prevention: false,
+            focus_follows_mouse: false,
         }
     }
 }
@@ -82,10 +118,14 @@ impl WindowStore {
             return;
         }
         if !maximized {
-            entry.x = Some(x);
-            entry.y = Some(y);
-            entry.w = Some(w);
-            entry.h = Some(h);
+            if !entry.lock_position {
+                entry.x = Some(x);
+                entry.y = Some(y);
+            }
+            if !entry.lock_size {
+                entry.w = Some(w);
+                entry.h = Some(h);
+            }
         }
         entry.maximized = maximized;
         let _ = self.save();

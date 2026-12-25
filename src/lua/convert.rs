@@ -20,6 +20,8 @@ pub fn win_to_lua(lua: &Lua, w: &WinSnapshot) -> mlua::Result<Table> {
     t.set("maximized", w.maximized)?;
     t.set("fullscreen", w.fullscreen)?;
     t.set("above", w.above)?;
+    t.set("below", w.below)?;
+    t.set("skip_taskbar", w.skip_taskbar)?;
     t.set("borderless", w.borderless)?;
 
     let pad = lua.create_table()?;

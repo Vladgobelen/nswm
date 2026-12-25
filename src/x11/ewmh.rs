@@ -26,6 +26,8 @@ impl X11Wm {
             self.atoms.net_wm_state_maximized_horz,
             self.atoms.net_wm_state_fullscreen,
             self.atoms.net_wm_state_above,
+            self.atoms.net_wm_state_below,
+            self.atoms.net_wm_state_skip_taskbar,
             self.atoms.net_wm_window_type,
             self.atoms.net_wm_window_type_normal,
             self.atoms.net_wm_window_type_dock,

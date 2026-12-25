@@ -1,4 +1,4 @@
-//! Диспетчер команд из Lua-виджетов (`WmCommand`) и управление правилами окон.
+//! Диспетчер команд из Lua-виджетов (`WmCommand`) и управление расширенными правилами окон.
 
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::Window;
@@ -31,21 +31,90 @@ impl WindowManager {
             let entry = self.store.rules.entry(app_key).or_default();
             match key {
                 "remember_geometry" => entry.remember_geometry = val,
+                "lock_position" => entry.lock_position = val,
+                "lock_size" => entry.lock_size = val,
                 "maximized" => entry.maximized = val,
+                "fullscreen" => entry.fullscreen = val,
                 "borderless" => entry.borderless = val,
-                "above" => entry.above = val,
+                "above" => {
+                    entry.above = val;
+                    if val {
+                        entry.below = false;
+                    }
+                }
+                "below" => {
+                    entry.below = val;
+                    if val {
+                        entry.above = false;
+                    }
+                }
+                "skip_taskbar" => entry.skip_taskbar = val,
+                "no_focus_on_open" => entry.no_focus_on_open = val,
+                "focus_stealing_prevention" => entry.focus_stealing_prevention = val,
+                "focus_follows_mouse" => entry.focus_follows_mouse = val,
                 _ => {}
             }
             let _ = self.store.save();
         }
         match key {
             "maximized" => self.set_maximized(id, val),
+            "fullscreen" => self.set_fullscreen(id, val),
             "borderless" => self.set_borderless(id, val),
             "above" => self.set_above(id, val),
+            "below" => self.set_below(id, val),
+            "skip_taskbar" => self.set_skip_taskbar(id, val),
             _ => {}
         }
         self.sync_lua_state();
         self.rebuild_all_decorations();
+    }
+
+    pub fn set_rule_int(&mut self, id: Window, key: &str, val: Option<i32>) {
+        let Some(mc) = self.clients.get(&id) else {
+            return;
+        };
+        let app_key = mc.app_key.clone();
+        let mut cur_rect = mc.rect;
+        if !app_key.is_empty() && !app_key.starts_with("id:") {
+            let entry = self.store.rules.entry(app_key).or_default();
+            match key {
+                "x" => {
+                    entry.x = val;
+                    if let Some(v) = val {
+                        cur_rect.x = v;
+                    }
+                }
+                "y" => {
+                    entry.y = val;
+                    if let Some(v) = val {
+                        cur_rect.y = v;
+                    }
+                }
+                "w" => {
+                    entry.w = val;
+                    if let Some(v) = val {
+                        cur_rect.w = v.max(100);
+                    }
+                }
+                "h" => {
+                    entry.h = val;
+                    if let Some(v) = val {
+                        cur_rect.h = v.max(80);
+                    }
+                }
+                "min_w" => entry.min_w = val,
+                "min_h" => entry.min_h = val,
+                "max_w" => entry.max_w = val,
+                "max_h" => entry.max_h = val,
+                _ => {}
+            }
+            let _ = self.store.save();
+        }
+        if matches!(key, "x" | "y" | "w" | "h" | "min_w" | "min_h" | "max_w" | "max_h") {
+            let clamped = self.clamp_rect_to_rules(id, cur_rect);
+            self.apply_client_geometry_force(id, clamped);
+        }
+        self.sync_lua_state();
     }
 
     pub fn reset_rule(&mut self, id: Window) {
@@ -60,8 +129,17 @@ impl WindowManager {
         if self.clients.get(&id).map(|c| c.above).unwrap_or(false) {
             self.set_above(id, false);
         }
+        if self.clients.get(&id).map(|c| c.below).unwrap_or(false) {
+            self.set_below(id, false);
+        }
+        if self.clients.get(&id).map(|c| c.skip_taskbar).unwrap_or(false) {
+            self.set_skip_taskbar(id, false);
+        }
         if self.clients.get(&id).map(|c| c.borderless).unwrap_or(false) {
             self.set_borderless(id, false);
+        }
+        if self.clients.get(&id).map(|c| c.fullscreen).unwrap_or(false) {
+            self.set_fullscreen(id, false);
         }
         if self.clients.get(&id).map(|c| c.maximized).unwrap_or(false) {
             self.set_maximized(id, false);
@@ -109,14 +187,19 @@ impl WindowManager {
                     WmCommand::BindHotkeys(bindings) => self.wm.set_hotkeys(&bindings),
                     WmCommand::SaveGeometry(id) => {
                         if let Some(mc) = self.clients.get(&id) {
-                            self.store.update_geometry(
-                                &mc.app_key,
-                                mc.normal_rect.x,
-                                mc.normal_rect.y,
-                                mc.normal_rect.w,
-                                mc.normal_rect.h,
-                                mc.maximized,
-                            );
+                            let app_key = mc.app_key.clone();
+                            let nr = mc.normal_rect;
+                            let max = mc.maximized;
+                            if !app_key.is_empty() && !app_key.starts_with("id:") {
+                                let entry = self.store.rules.entry(app_key).or_default();
+                                entry.x = Some(nr.x);
+                                entry.y = Some(nr.y);
+                                entry.w = Some(nr.w);
+                                entry.h = Some(nr.h);
+                                entry.maximized = max;
+                                let _ = self.store.save();
+                            }
+                            self.sync_lua_state();
                         }
                     }
                     WmCommand::RefreshDecorations(id) => {
@@ -130,6 +213,7 @@ impl WindowManager {
                         }
                     }
                     WmCommand::SetRuleBool(id, k, v) => self.set_rule_bool(id, &k, v),
+                    WmCommand::SetRuleInt(id, k, v) => self.set_rule_int(id, &k, v),
                     WmCommand::ResetRule(id) => self.reset_rule(id),
                     WmCommand::EmitEvent(name, keys) => {
                         self.lua_engine.dispatch_custom_event(&name, keys);
@@ -148,6 +232,7 @@ impl WindowManager {
                             }
                             dlg.close();
                         }
+                        let _ = self.x11_tk.ungrab_pointer();
                     }
                 }
             }

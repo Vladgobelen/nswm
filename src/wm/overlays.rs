@@ -32,20 +32,15 @@ impl WindowManager {
         *self.popup_fired_key.borrow_mut() = None;
 
         let mut items = Vec::with_capacity(specs.len());
-        let slots: Rc<RefCell<Vec<Option<RegistryKey>>>> =
-            Rc::new(RefCell::new(Vec::with_capacity(specs.len())));
+        let mut raw_keys = Vec::with_capacity(specs.len());
 
         for spec in specs {
             if spec.is_separator {
                 items.push(PopupMenuItem::separator());
                 continue;
             }
-            let idx = {
-                let mut guard = slots.borrow_mut();
-                let i = guard.len();
-                guard.push(spec.on_click);
-                i
-            };
+            let idx = raw_keys.len();
+            raw_keys.push(spec.on_click);
 
             let mut item = PopupMenuItem::new(spec.label, MenuActionKind::Run(idx.to_string()));
             if let Some(sc) = spec.shortcut {
@@ -54,8 +49,10 @@ impl WindowManager {
             items.push(item);
         }
 
+        let slots: Rc<RefCell<Vec<Option<RegistryKey>>>> = Rc::new(RefCell::new(raw_keys));
         let fired_cell = Rc::clone(&self.popup_fired_key);
         let exec_slots = Rc::clone(&slots);
+
         let wm_th = DeTheme::load_current();
         let style = PopupStyle {
             bg: Color(wm_th.panel_bg),
@@ -76,10 +73,14 @@ impl WindowManager {
             .with_executor(move |act| {
                 if let MenuActionKind::Run(idx_str) = act {
                     if let Ok(idx) = idx_str.parse::<usize>() {
-                        if let Some(slot) = exec_slots.borrow_mut().get_mut(idx) {
+                        let mut guard = exec_slots.borrow_mut();
+                        if let Some(slot) = guard.get_mut(idx) {
                             if let Some(k) = slot.take() {
                                 *fired_cell.borrow_mut() = Some(k);
                             }
+                        }
+                        for k in guard.drain(..).flatten() {
+                            drop(k);
                         }
                     }
                 }
@@ -89,16 +90,13 @@ impl WindowManager {
         if menu.open(Rc::clone(&self.x11_tk), x, y, screen_rect).is_ok() {
             self.active_popup = Some(menu);
         }
-
-        for k in slots.borrow_mut().drain(..).flatten() {
-            self.popup_keys.push(k);
-        }
     }
 
     pub fn open_lua_dialog(&mut self, name: String, key: RegistryKey) {
         if let Some(mut old) = self.dialogs.remove(&name) {
             old.close();
         }
+        let _ = self.x11_tk.ungrab_pointer();
 
         let wm_th = DeTheme::load_current();
         let win_style = PopupWindowStyle {
@@ -124,6 +122,8 @@ impl WindowManager {
             }
         };
 
+        dlg.set_grab_keyboard(true);
+
         let Some((sx, sy, dw, dh)) = self
             .lua_engine
             .build_dialog_from_key(key, 380, 300, &mut dlg)
@@ -131,20 +131,11 @@ impl WindowManager {
             return;
         };
 
-        let (px, py) = self
-            .wm
-            .conn()
-            .query_pointer(self.wm.root)
-            .ok()
-            .and_then(|c| c.reply().ok())
-            .map(|r| (r.root_x as i32, r.root_y as i32))
-            .unwrap_or((
-                self.workarea.x + (self.workarea.w - dw).max(0) / 2,
-                self.workarea.y + (self.workarea.h - dh).max(0) / 2,
-            ));
+        let center_x = self.workarea.x + (self.workarea.w - dw).max(0) / 2;
+        let center_y = self.workarea.y + (self.workarea.h - dh).max(0) / 2;
 
-        let raw_x = if sx >= 0 { sx } else { px - dw / 2 };
-        let raw_y = if sy >= 0 { sy } else { py + 12 };
+        let raw_x = if sx >= 0 { sx } else { center_x };
+        let raw_y = if sy >= 0 { sy } else { center_y };
 
         let max_x = (self.workarea.x + self.workarea.w - dw).max(self.workarea.x);
         let max_y = (self.workarea.y + self.workarea.h - dh).max(self.workarea.y);

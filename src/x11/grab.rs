@@ -30,7 +30,7 @@ impl X11Wm {
         let conn = self.conn();
         for btn in [1u8, 2u8, 3u8] {
             let _ = conn.grab_button(
-                false,
+                true,
                 frame_win,
                 EventMask::BUTTON_PRESS,
                 GrabMode::SYNC,

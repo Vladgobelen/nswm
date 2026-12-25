@@ -43,10 +43,10 @@ impl WindowManager {
             };
             let rule_opt = self.store.get(&mc.app_key);
             let lock_pos = rule_opt
-                .map(|r| r.remember_geometry && r.x.is_some() && r.y.is_some())
+                .map(|r| r.lock_position || (r.remember_geometry && r.x.is_some() && r.y.is_some()))
                 .unwrap_or(false);
             let lock_size = rule_opt
-                .map(|r| r.remember_geometry && r.w.is_some() && r.h.is_some())
+                .map(|r| r.lock_size || (r.remember_geometry && r.w.is_some() && r.h.is_some()))
                 .unwrap_or(false);
 
             let mut r = mc.rect;
@@ -67,6 +67,7 @@ impl WindowManager {
                 }
             }
 
+            r = self.clamp_rect_to_rules(e.window, r);
             r.w = r.w.min(self.workarea.w);
             r.h = r.h.min(self.workarea.h);
             r.x = r.x.clamp(
@@ -132,17 +133,36 @@ impl WindowManager {
             let new_wa = self.wm.compute_workarea();
             if new_wa != self.workarea {
                 self.workarea = new_wa;
+                self.wm.update_workarea(new_wa);
                 self.lua_engine
                     .update_metrics(new_wa, (self.wm.screen_w, self.wm.screen_h));
-                let max_clients: Vec<_> = self
-                    .clients
-                    .values()
-                    .filter(|c| c.maximized && !c.fullscreen)
-                    .map(|c| c.client)
-                    .collect();
-                for c in max_clients {
-                    self.apply_client_geometry(c, new_wa);
+
+                let all_ids: Vec<_> = self.clients.keys().copied().collect();
+                for c in all_ids {
+                    let Some(mc) = self.clients.get(&c) else {
+                        continue;
+                    };
+                    if mc.fullscreen {
+                        continue;
+                    }
+                    if mc.maximized {
+                        self.apply_client_geometry(c, new_wa);
+                    } else {
+                        let mut r = mc.rect;
+                        r.w = r.w.min(new_wa.w);
+                        r.h = r.h.min(new_wa.h);
+                        r.x = r
+                            .x
+                            .clamp(new_wa.x, (new_wa.x + new_wa.w - r.w).max(new_wa.x));
+                        r.y = r
+                            .y
+                            .clamp(new_wa.y, (new_wa.y + new_wa.h - r.h).max(new_wa.y));
+                        if r != mc.rect {
+                            self.apply_client_geometry(c, r);
+                        }
+                    }
                 }
+                self.raise_docks();
             }
         } else if self.clients.contains_key(&e.window)
             && (e.atom == self.wm.atoms.net_wm_name || e.atom == self.wm.atoms.wm_name)

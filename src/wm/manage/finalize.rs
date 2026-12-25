@@ -43,6 +43,8 @@ impl WindowManager {
             maximized: false,
             fullscreen: false,
             above: false,
+            below: false,
+            skip_taskbar: false,
             borderless: spec.start_borderless,
             ignore_unmap,
         };
@@ -67,6 +69,12 @@ impl WindowManager {
 
         if spec.start_above {
             self.set_above(client, true);
+        } else if spec.start_below {
+            self.set_below(client, true);
+        }
+
+        if spec.start_skip_taskbar {
+            self.set_skip_taskbar(client, true);
         }
 
         if !spec.start_borderless {
@@ -82,7 +90,27 @@ impl WindowManager {
             mc.expand_by_padding = false;
         }
 
-        self.focus_window(client);
+        if !spec.no_focus_on_open || self.active.is_none() {
+            self.focus_window(client);
+        } else {
+            self.wm.grab_frame_click(frame.win);
+            if let Some(mc) = self.clients.get(&client) {
+                self.wm.update_client_net_state(
+                    client,
+                    false,
+                    mc.hidden,
+                    mc.maximized,
+                    mc.fullscreen,
+                    mc.above,
+                    mc.below,
+                    mc.skip_taskbar,
+                );
+            }
+            if let Some(act_id) = self.active {
+                self.focus_window(act_id);
+            }
+        }
+
         self.wm.update_client_list(&self.order);
         self.sync_lua_state();
         let _ = self.wm.conn().flush();

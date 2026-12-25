@@ -99,6 +99,9 @@ impl WindowManager {
                         }
                     }
                 }
+                Event::KeyPress(_) => {
+                    matched_key = self.dialogs.keys().next().cloned();
+                }
                 Event::Expose(e) => {
                     for (k, dlg) in &self.dialogs {
                         if dlg.window_id() == Some(e.window) {
@@ -139,6 +142,7 @@ impl WindowManager {
                 let mut should_remove = false;
                 if let Some(dlg) = self.dialogs.get_mut(&k) {
                     dlg.handle_event(ev, &self.theme);
+                    dlg.render_if_dirty(&self.theme);
                     if !dlg.is_open() {
                         should_remove = true;
                     }

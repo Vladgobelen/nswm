@@ -1,10 +1,11 @@
-//! Обработка указателя: клики по декорациям, нативный drag/resize, курсоры и граб Lua.
+//! Обработка указателя: клики по декорациям, нативный drag/resize, курсоры, автофокус и граб Lua.
 
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
-    Allow, ButtonPressEvent, ButtonReleaseEvent, ConnectionExt as _, MotionNotifyEvent, Window,
+    Allow, ButtonPressEvent, ButtonReleaseEvent, ConnectionExt as _, EnterNotifyEvent,
+    MotionNotifyEvent, Window,
 };
 
 use crate::wm::WindowManager;
@@ -19,6 +20,32 @@ impl WindowManager {
             }
         }
         None
+    }
+
+    pub(super) fn on_enter_notify(&mut self, e: EnterNotifyEvent) {
+        if self.pointer_grabbed || self.drag_op.is_some() {
+            return;
+        }
+        let Some(client) = self.resolve_client(e.event) else {
+            return;
+        };
+        if self.active == Some(client) {
+            return;
+        }
+        let Some(mc) = self.clients.get(&client) else {
+            return;
+        };
+        if mc.hidden {
+            return;
+        }
+        let ffm = self
+            .store
+            .get(&mc.app_key)
+            .map(|r| r.focus_follows_mouse)
+            .unwrap_or(false);
+        if ffm {
+            self.focus_window(client);
+        }
     }
 
     pub(super) fn on_button_press(&mut self, e: ButtonPressEvent) {
@@ -63,7 +90,12 @@ impl WindowManager {
             (false, 0, 0)
         };
 
-        // Немедленно размораживаем синхронный grab_button в X11 ДО любых синхронных запросов (query_tree и т.п.)
+        if !was_active {
+            self.focus_window(client);
+        } else {
+            self.wm.update_active_window(client);
+        }
+
         {
             let mode = if !was_active && !in_padding {
                 Allow::REPLAY_POINTER
@@ -73,12 +105,6 @@ impl WindowManager {
             let conn = self.wm.conn();
             let _ = conn.allow_events(mode, e.time);
             let _ = conn.flush();
-        }
-
-        if !was_active {
-            self.focus_window(client);
-        } else {
-            self.wm.update_active_window(client);
         }
 
         if !in_padding {
@@ -126,15 +152,24 @@ impl WindowManager {
             let mut target_cursor = self.wm.cursors.normal;
             let mut fid = x11rb::NONE;
 
+            let lock_size = self
+                .clients
+                .get(&client)
+                .and_then(|mc| self.store.get(&mc.app_key))
+                .map(|r| r.lock_size)
+                .unwrap_or(false);
+
             if let Some(mc) = self.clients.get_mut(&client) {
                 let lx = e.event_x as i32;
                 let ly = e.event_y as i32;
                 fid = mc.frame_win;
 
-                for (zone, cname) in mc.cursor_zones.iter().rev() {
-                    if zone.contains(lx, ly) {
-                        target_cursor = self.wm.cursors.by_name(cname);
-                        break;
+                if !lock_size {
+                    for (zone, cname) in mc.cursor_zones.iter().rev() {
+                        if zone.contains(lx, ly) {
+                            target_cursor = self.wm.cursors.by_name(cname);
+                            break;
+                        }
                     }
                 }
 

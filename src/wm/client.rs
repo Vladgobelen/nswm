@@ -28,6 +28,8 @@ pub struct ManagedClient {
     pub maximized: bool,
     pub fullscreen: bool,
     pub above: bool,
+    pub below: bool,
+    pub skip_taskbar: bool,
     pub borderless: bool,
     pub ignore_unmap: u32,
 }
@@ -48,6 +50,8 @@ impl ManagedClient {
             maximized: self.maximized,
             fullscreen: self.fullscreen,
             above: self.above,
+            below: self.below,
+            skip_taskbar: self.skip_taskbar,
             borderless: self.borderless,
             padding: self.padding,
         }
@@ -99,13 +103,9 @@ impl ManagedClient {
             );
         };
 
-        // 1. Верхняя полоса (заголовок + верхняя граница)
         render_band(0, 0, w, hy0);
-        // 2. Нижняя полоса
         render_band(0, hy1, w, h - hy1);
-        // 3. Левая полоса
         render_band(0, hy0, hx0, hy1 - hy0);
-        // 4. Правая полоса
         render_band(hx1, hy0, w - hx1, hy1 - hy0);
 
         wm.flush();

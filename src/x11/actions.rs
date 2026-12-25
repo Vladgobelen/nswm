@@ -60,8 +60,10 @@ impl X11Wm {
         maximized: bool,
         fullscreen: bool,
         above: bool,
+        below: bool,
+        skip_taskbar: bool,
     ) {
-        let mut atoms = Vec::with_capacity(6);
+        let mut atoms = Vec::with_capacity(8);
         if focused {
             atoms.push(self.atoms.net_wm_state_focused);
         }
@@ -77,6 +79,12 @@ impl X11Wm {
         }
         if above {
             atoms.push(self.atoms.net_wm_state_above);
+        }
+        if below {
+            atoms.push(self.atoms.net_wm_state_below);
+        }
+        if skip_taskbar {
+            atoms.push(self.atoms.net_wm_state_skip_taskbar);
         }
         let conn = self.conn();
         let _ = conn.change_property32(

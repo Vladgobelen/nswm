@@ -38,6 +38,7 @@ impl WindowManager {
             Event::KeyRelease(e) => self.on_key_release(e),
             Event::ButtonPress(e) => self.on_button_press(e),
             Event::MotionNotify(e) => self.on_motion_notify(e),
+            Event::EnterNotify(e) => self.on_enter_notify(e),
             Event::LeaveNotify(e) => self.on_leave_notify(e),
             Event::ButtonRelease(e) => self.on_button_release(e),
             _ => {}

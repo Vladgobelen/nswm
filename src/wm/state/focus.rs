@@ -1,4 +1,4 @@
-//! Фокус окон, порядок MRU (`focus_next`) и сворачивание (`minimize_window`).
+//! Фокус окон, порядок MRU (`focus_next`), слои `above`/`below` и сворачивание (`minimize_window`).
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
@@ -8,6 +8,60 @@ use x11rb::protocol::xproto::{
 use crate::wm::WindowManager;
 
 impl WindowManager {
+    pub fn restack_all(&self) {
+        for &wid in &self.order {
+            if let Some(mc) = self.clients.get(&wid) {
+                if mc.below && !mc.hidden && !mc.fullscreen {
+                    let _ = self.wm.conn().configure_window(
+                        mc.frame_win,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::BELOW),
+                    );
+                }
+            }
+        }
+
+        for &wid in &self.order {
+            if let Some(mc) = self.clients.get(&wid) {
+                if !mc.below && !mc.above && !mc.hidden && !mc.fullscreen {
+                    let _ = self.wm.conn().configure_window(
+                        mc.frame_win,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+            }
+        }
+
+        for &wid in &self.order {
+            if let Some(mc) = self.clients.get(&wid) {
+                if mc.above && !mc.hidden && !mc.fullscreen {
+                    let _ = self.wm.conn().configure_window(
+                        mc.frame_win,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+            }
+        }
+
+        let has_fs = self
+            .active
+            .and_then(|id| self.clients.get(&id))
+            .map(|c| c.fullscreen)
+            .unwrap_or(false);
+
+        if has_fs {
+            if let Some(act_id) = self.active {
+                if let Some(mc) = self.clients.get(&act_id) {
+                    let _ = self.wm.conn().configure_window(
+                        mc.frame_win,
+                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                    );
+                }
+            }
+        } else {
+            self.raise_docks();
+        }
+    }
+
     pub fn raise_docks(&self) {
         let children = self
             .wm
@@ -63,11 +117,6 @@ impl WindowManager {
                 }
                 self.wm.set_client_wm_state(client, 1);
             }
-            let conn = self.wm.conn();
-            let _ = conn.configure_window(
-                mc.frame_win,
-                &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-            );
         }
 
         let prev = self.active;
@@ -95,6 +144,8 @@ impl WindowManager {
                         omc.maximized,
                         omc.fullscreen,
                         omc.above,
+                        omc.below,
+                        omc.skip_taskbar,
                     );
                 }
             }
@@ -119,40 +170,12 @@ impl WindowManager {
                 mc.maximized,
                 mc.fullscreen,
                 mc.above,
+                mc.below,
+                mc.skip_taskbar,
             );
         }
 
-        let (cur_fs, cur_above) = self
-            .clients
-            .get(&client)
-            .map(|c| (c.fullscreen, c.above))
-            .unwrap_or((false, false));
-
-        if !cur_fs {
-            for &wid in &self.order {
-                if wid == client {
-                    continue;
-                }
-                if let Some(mc) = self.clients.get(&wid) {
-                    if mc.above && !mc.hidden {
-                        let _ = self.wm.conn().configure_window(
-                            mc.frame_win,
-                            &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-                        );
-                    }
-                }
-            }
-            if cur_above {
-                if let Some(mc) = self.clients.get(&client) {
-                    let _ = self.wm.conn().configure_window(
-                        mc.frame_win,
-                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-                    );
-                }
-            }
-            self.raise_docks();
-        }
-
+        self.restack_all();
         self.wm.focus_client(client);
         self.sync_lua_state();
         let _ = self.wm.conn().flush();
@@ -198,6 +221,8 @@ impl WindowManager {
             mc.maximized,
             mc.fullscreen,
             mc.above,
+            mc.below,
+            mc.skip_taskbar,
         );
 
         if self.active == Some(client) {

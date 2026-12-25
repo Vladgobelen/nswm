@@ -1,4 +1,4 @@
-//! Нативное интерактивное перемещение и изменение размера окна без проброса каждого движения в Lua.
+//! Нативное интерактивное перемещение и изменение размера окна с учётом правил блокировок и лимитов.
 
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::Window;
@@ -32,6 +32,14 @@ impl WindowManager {
         if mc.fullscreen || mc.maximized {
             return;
         }
+        if self
+            .store
+            .get(&mc.app_key)
+            .map(|r| r.lock_position)
+            .unwrap_or(false)
+        {
+            return;
+        }
         let start_rect = mc.rect;
         self.drag_op = Some(WindowDragOp {
             client,
@@ -47,6 +55,14 @@ impl WindowManager {
             return;
         };
         if mc.fullscreen || mc.maximized {
+            return;
+        }
+        if self
+            .store
+            .get(&mc.app_key)
+            .map(|r| r.lock_size)
+            .unwrap_or(false)
+        {
             return;
         }
         let left = edges.contains("left");
@@ -92,8 +108,30 @@ impl WindowManager {
         let dy = ry - op.start_ptr.1;
         let sr = op.start_rect;
 
+        let (min_w, min_h, max_w, max_h, lock_pos) = if let Some(mc) = self.clients.get(&op.client) {
+            if let Some(r) = self.store.get(&mc.app_key) {
+                (
+                    r.min_w.unwrap_or(160).max(60),
+                    r.min_h.unwrap_or(100).max(40),
+                    r.max_w.unwrap_or(self.wm.screen_w * 4),
+                    r.max_h.unwrap_or(self.wm.screen_h * 4),
+                    r.lock_position,
+                )
+            } else {
+                (160, 100, self.wm.screen_w * 4, self.wm.screen_h * 4, false)
+            }
+        } else {
+            (160, 100, self.wm.screen_w * 4, self.wm.screen_h * 4, false)
+        };
+
         let next = match op.kind {
-            DragKind::Move => Rect::new(sr.x + dx, sr.y + dy, sr.w, sr.h),
+            DragKind::Move => {
+                if lock_pos {
+                    sr
+                } else {
+                    Rect::new(sr.x + dx, sr.y + dy, sr.w, sr.h)
+                }
+            }
             DragKind::Resize {
                 left,
                 right,
@@ -106,20 +144,28 @@ impl WindowManager {
                 let mut h = sr.h;
 
                 if right {
-                    w = (sr.w + dx).max(160);
+                    w = (sr.w + dx).clamp(min_w, max_w.max(min_w));
                 }
                 if left {
-                    let nw = (sr.w - dx).max(160);
-                    x = sr.x + (sr.w - nw);
-                    w = nw;
+                    if lock_pos {
+                        w = (sr.w - dx).clamp(min_w, max_w.max(min_w));
+                    } else {
+                        let nw = (sr.w - dx).clamp(min_w, max_w.max(min_w));
+                        x = sr.x + (sr.w - nw);
+                        w = nw;
+                    }
                 }
                 if bottom {
-                    h = (sr.h + dy).max(100);
+                    h = (sr.h + dy).clamp(min_h, max_h.max(min_h));
                 }
                 if top {
-                    let nh = (sr.h - dy).max(100);
-                    y = sr.y + (sr.h - nh);
-                    h = nh;
+                    if lock_pos {
+                        h = (sr.h - dy).clamp(min_h, max_h.max(min_h));
+                    } else {
+                        let nh = (sr.h - dy).clamp(min_h, max_h.max(min_h));
+                        y = sr.y + (sr.h - nh);
+                        h = nh;
+                    }
                 }
                 Rect::new(x, y, w, h)
             }

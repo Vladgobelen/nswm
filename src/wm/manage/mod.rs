@@ -109,8 +109,19 @@ impl WindowManager {
             }
         }
 
-        if let Some(&top_win) = self.order.last() {
+        let top_visible = self
+            .order
+            .iter()
+            .rev()
+            .copied()
+            .find(|id| self.clients.get(id).map(|c| !c.hidden).unwrap_or(false));
+
+        if let Some(top_win) = top_visible {
             self.focus_window(top_win);
+        } else {
+            self.raise_docks();
+            self.wm.update_client_list(&self.order);
+            self.sync_lua_state();
         }
     }
 

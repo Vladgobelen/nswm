@@ -80,19 +80,39 @@ pub fn install_wm_api(
                 if let Some(r) = rc.borrow().get(&id) {
                     t.set("app_key", r.app_key.as_str())?;
                     t.set("remember_geometry", r.remember_geometry)?;
+                    t.set("lock_position", r.lock_position)?;
+                    t.set("lock_size", r.lock_size)?;
                     t.set("maximized", r.maximized)?;
+                    t.set("fullscreen", r.fullscreen)?;
                     t.set("borderless", r.borderless)?;
                     t.set("above", r.above)?;
+                    t.set("below", r.below)?;
+                    t.set("skip_taskbar", r.skip_taskbar)?;
+                    t.set("no_focus_on_open", r.no_focus_on_open)?;
+                    t.set("focus_stealing_prevention", r.focus_stealing_prevention)?;
+                    t.set("focus_follows_mouse", r.focus_follows_mouse)?;
                     if let Some(x) = r.x { t.set("x", x)?; }
                     if let Some(y) = r.y { t.set("y", y)?; }
                     if let Some(w) = r.w { t.set("w", w)?; }
                     if let Some(h) = r.h { t.set("h", h)?; }
+                    if let Some(mw) = r.min_w { t.set("min_w", mw)?; }
+                    if let Some(mh) = r.min_h { t.set("min_h", mh)?; }
+                    if let Some(xw) = r.max_w { t.set("max_w", xw)?; }
+                    if let Some(xh) = r.max_h { t.set("max_h", xh)?; }
                 } else {
                     t.set("app_key", "")?;
                     t.set("remember_geometry", true)?;
+                    t.set("lock_position", false)?;
+                    t.set("lock_size", false)?;
                     t.set("maximized", false)?;
+                    t.set("fullscreen", false)?;
                     t.set("borderless", false)?;
                     t.set("above", false)?;
+                    t.set("below", false)?;
+                    t.set("skip_taskbar", false)?;
+                    t.set("no_focus_on_open", false)?;
+                    t.set("focus_stealing_prevention", false)?;
+                    t.set("focus_follows_mouse", false)?;
                 }
                 Ok(t)
             })?,
@@ -103,8 +123,24 @@ pub fn install_wm_api(
         let q = Rc::clone(&queue);
         wm.set(
             "set_rule",
-            lua.create_function(move |_, (_this, id, key, val): (Table, u32, String, bool)| {
-                q.borrow_mut().push(WmCommand::SetRuleBool(id, key, val));
+            lua.create_function(move |_, (_this, id, key, val): (Table, u32, String, Value)| {
+                match val {
+                    Value::Boolean(b) => {
+                        q.borrow_mut().push(WmCommand::SetRuleBool(id, key, b));
+                    }
+                    Value::Integer(i) => {
+                        q.borrow_mut()
+                            .push(WmCommand::SetRuleInt(id, key, Some(i as i32)));
+                    }
+                    Value::Number(n) => {
+                        q.borrow_mut()
+                            .push(WmCommand::SetRuleInt(id, key, Some(n.round() as i32)));
+                    }
+                    Value::Nil => {
+                        q.borrow_mut().push(WmCommand::SetRuleInt(id, key, None));
+                    }
+                    _ => {}
+                }
                 Ok(())
             })?,
         )?;

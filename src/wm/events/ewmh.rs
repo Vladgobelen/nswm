@@ -1,4 +1,4 @@
-//! Обработка EWMH/ICCCM `ClientMessage` от клиентов и панели.
+//! Обработка EWMH/ICCCM `ClientMessage` от клиентов и панели (с поддержкой защиты от перехвата фокуса).
 
 use x11rb::protocol::xproto::ClientMessageEvent;
 
@@ -7,6 +7,20 @@ use crate::wm::WindowManager;
 impl WindowManager {
     pub(super) fn on_client_message(&mut self, e: ClientMessageEvent) {
         if e.type_ == self.wm.atoms.net_active_window {
+            let data = e.data.as_data32();
+            let source_indication = data[0];
+            if source_indication != 2 {
+                if let Some(mc) = self.clients.get(&e.window) {
+                    let prevent = self
+                        .store
+                        .get(&mc.app_key)
+                        .map(|r| r.focus_stealing_prevention)
+                        .unwrap_or(false);
+                    if prevent && self.active.is_some() && self.active != Some(e.window) {
+                        return;
+                    }
+                }
+            }
             self.focus_window(e.window);
         } else if e.type_ == self.wm.atoms.net_close_window {
             self.wm.close_client(e.window);
@@ -28,6 +42,10 @@ impl WindowManager {
                 || prop2 == self.wm.atoms.net_wm_state_maximized_horz;
             let has_above = prop1 == self.wm.atoms.net_wm_state_above
                 || prop2 == self.wm.atoms.net_wm_state_above;
+            let has_below = prop1 == self.wm.atoms.net_wm_state_below
+                || prop2 == self.wm.atoms.net_wm_state_below;
+            let has_skip = prop1 == self.wm.atoms.net_wm_state_skip_taskbar
+                || prop2 == self.wm.atoms.net_wm_state_skip_taskbar;
 
             if has_fs {
                 let cur = self
@@ -65,6 +83,30 @@ impl WindowManager {
                     _ => !cur,
                 };
                 self.set_above(e.window, next);
+            } else if has_below {
+                let cur = self
+                    .clients
+                    .get(&e.window)
+                    .map(|c| c.below)
+                    .unwrap_or(false);
+                let next = match action {
+                    0 => false,
+                    1 => true,
+                    _ => !cur,
+                };
+                self.set_below(e.window, next);
+            } else if has_skip {
+                let cur = self
+                    .clients
+                    .get(&e.window)
+                    .map(|c| c.skip_taskbar)
+                    .unwrap_or(false);
+                let next = match action {
+                    0 => false,
+                    1 => true,
+                    _ => !cur,
+                };
+                self.set_skip_taskbar(e.window, next);
             }
         }
     }
