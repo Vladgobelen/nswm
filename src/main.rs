@@ -1,5 +1,5 @@
 #![forbid(unsafe_code)]
-//! nswm — минимальный репарентинг-WM для NSDE на базе nstk и Lua-виджетов.
+//! nswm — минимальный репарентинг-WM для NSDE на базе единого X11-соединения, nstk и Lua-виджетов.
 
 mod lua;
 mod store;
@@ -15,9 +15,7 @@ use nstk::color::Color;
 use nstk::field::{Field, Theme};
 use nstk::font::Font;
 use nstk::x11::window::WindowType;
-use nstk::x11::X11Backend;
 use nstk::{DeTheme, DirWatcher};
-use x11rb::connection::Connection;
 
 use lua::LuaWidgetEngine;
 use wm::WindowManager;
@@ -63,7 +61,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("[nswm] starting");
 
     let wm_x11 = X11Wm::connect()?;
-    let tk_x11 = Rc::new(X11Backend::new()?);
+    let tk_x11 = Rc::clone(&wm_x11.tk);
     let theme = load_theme()?;
 
     let wm_check = Field::window_with_type(
@@ -91,14 +89,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|dir| DirWatcher::new(dir).ok());
 
     while RUNNING.load(Ordering::SeqCst) {
-        let (wm_ready, tk_ready, theme_changed) = {
-            let tk_conn = tk_x11.conn.borrow();
-            let mut fds = Vec::with_capacity(3);
-            fds.push(PollFd::new(
-                manager.wm.conn.stream().as_fd(),
-                PollFlags::POLLIN,
-            ));
-            fds.push(PollFd::new(tk_conn.stream().as_fd(), PollFlags::POLLIN));
+        let (x11_ready, theme_changed) = {
+            let conn = tk_x11.conn.borrow();
+            let mut fds = Vec::with_capacity(2);
+            fds.push(PollFd::new(conn.stream().as_fd(), PollFlags::POLLIN));
 
             let watcher_idx = if let Some(ref dw) = theme_watcher {
                 let idx = fds.len();
@@ -114,11 +108,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 Err(e) => return Err(format!("poll failed: {e}").into()),
             }
 
-            let w_r = fds[0]
-                .revents()
-                .map(|r| r.contains(PollFlags::POLLIN))
-                .unwrap_or(false);
-            let t_r = fds[1]
+            let x_r = fds[0]
                 .revents()
                 .map(|r| r.contains(PollFlags::POLLIN))
                 .unwrap_or(false);
@@ -128,7 +118,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 .map(|r| r.contains(PollFlags::POLLIN))
                 .unwrap_or(false);
 
-            (w_r, t_r, th_r)
+            (x_r, th_r)
         };
 
         if theme_changed {
@@ -142,18 +132,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             manager.rebuild_all_decorations();
         }
 
-        if wm_ready {
-            loop {
-                let ev = match manager.wm.conn.poll_for_event() {
-                    Ok(Some(ev)) => ev,
-                    Ok(None) => break,
-                    Err(e) => return Err(format!("x11 poll_for_event: {e}").into()),
-                };
-                manager.handle_event(ev);
-            }
-        }
-
-        if tk_ready {
+        if x11_ready {
             while let Ok(Some(ev)) = tk_x11.poll_event() {
                 manager.handle_event(ev);
             }

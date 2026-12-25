@@ -9,33 +9,34 @@ use crate::wm::WindowManager;
 
 impl WindowManager {
     pub fn raise_docks(&self) {
-        if let Some(tree) = self
+        let children = self
             .wm
-            .conn
+            .conn()
             .query_tree(self.wm.root)
             .ok()
             .and_then(|c| c.reply().ok())
-        {
-            for &w in &tree.children {
-                let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
-                if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
-                    let _ = self.wm.conn.configure_window(
-                        w,
-                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-                    );
-                }
+            .map(|t| t.children)
+            .unwrap_or_default();
+
+        for &w in &children {
+            let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
+            if types.contains(&self.wm.atoms.net_wm_window_type_dock) {
+                let _ = self.wm.conn().configure_window(
+                    w,
+                    &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                );
             }
-            for &w in &tree.children {
-                let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
-                if types.contains(&self.wm.atoms.net_wm_window_type_tooltip)
-                    || types.contains(&self.wm.atoms.net_wm_window_type_popup_menu)
-                    || types.contains(&self.wm.atoms.net_wm_window_type_dropdown_menu)
-                {
-                    let _ = self.wm.conn.configure_window(
-                        w,
-                        &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
-                    );
-                }
+        }
+        for &w in &children {
+            let types = self.wm.prop_atoms(w, self.wm.atoms.net_wm_window_type);
+            if types.contains(&self.wm.atoms.net_wm_window_type_tooltip)
+                || types.contains(&self.wm.atoms.net_wm_window_type_popup_menu)
+                || types.contains(&self.wm.atoms.net_wm_window_type_dropdown_menu)
+            {
+                let _ = self.wm.conn().configure_window(
+                    w,
+                    &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
+                );
             }
         }
     }
@@ -55,11 +56,15 @@ impl WindowManager {
         if let Some(mc) = self.clients.get_mut(&client) {
             if mc.hidden {
                 mc.hidden = false;
-                let _ = self.wm.conn.map_window(mc.frame_win);
-                let _ = self.wm.conn.map_window(client);
+                {
+                    let conn = self.wm.conn();
+                    let _ = conn.map_window(mc.frame_win);
+                    let _ = conn.map_window(client);
+                }
                 self.wm.set_client_wm_state(client, 1);
             }
-            let _ = self.wm.conn.configure_window(
+            let conn = self.wm.conn();
+            let _ = conn.configure_window(
                 mc.frame_win,
                 &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
             );
@@ -130,7 +135,7 @@ impl WindowManager {
                 }
                 if let Some(mc) = self.clients.get(&wid) {
                     if mc.above && !mc.hidden {
-                        let _ = self.wm.conn.configure_window(
+                        let _ = self.wm.conn().configure_window(
                             mc.frame_win,
                             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
                         );
@@ -139,7 +144,7 @@ impl WindowManager {
             }
             if cur_above {
                 if let Some(mc) = self.clients.get(&client) {
-                    let _ = self.wm.conn.configure_window(
+                    let _ = self.wm.conn().configure_window(
                         mc.frame_win,
                         &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
                     );
@@ -150,7 +155,7 @@ impl WindowManager {
 
         self.wm.focus_client(client);
         self.sync_lua_state();
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
     }
 
     pub fn focus_next(&mut self) {
@@ -180,8 +185,11 @@ impl WindowManager {
         mc.hidden = true;
         mc.focused = false;
         self.wm.grab_frame_click(mc.frame_win);
-        let _ = self.wm.conn.unmap_window(client);
-        let _ = self.wm.conn.unmap_window(mc.frame_win);
+        {
+            let conn = self.wm.conn();
+            let _ = conn.unmap_window(client);
+            let _ = conn.unmap_window(mc.frame_win);
+        }
         self.wm.set_client_wm_state(client, 3);
         self.wm.update_client_net_state(
             client,
@@ -200,15 +208,18 @@ impl WindowManager {
             if let Some(nw) = next {
                 self.focus_window(nw);
             } else {
-                let _ = self.wm.conn.set_input_focus(
-                    InputFocus::POINTER_ROOT,
-                    self.wm.root,
-                    x11rb::CURRENT_TIME,
-                );
+                {
+                    let conn = self.wm.conn();
+                    let _ = conn.set_input_focus(
+                        InputFocus::POINTER_ROOT,
+                        self.wm.root,
+                        x11rb::CURRENT_TIME,
+                    );
+                }
                 self.wm.update_active_window(x11rb::NONE);
             }
         }
         self.sync_lua_state();
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
     }
 }

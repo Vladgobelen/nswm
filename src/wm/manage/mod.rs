@@ -16,17 +16,18 @@ impl WindowManager {
         if self.clients.contains_key(&win) || self.frame_to_client.contains_key(&win) {
             return false;
         }
-        if let Some(attr) = self
+        let override_redirect = self
             .wm
-            .conn
+            .conn()
             .get_window_attributes(win)
             .ok()
             .and_then(|c| c.reply().ok())
-        {
-            if attr.override_redirect {
-                return false;
-            }
+            .map(|a| a.override_redirect)
+            .unwrap_or(false);
+        if override_redirect {
+            return false;
         }
+
         let types = self.wm.prop_atoms(win, self.wm.atoms.net_wm_window_type);
         let ignored = [
             self.wm.atoms.net_wm_window_type_dock,
@@ -41,29 +42,28 @@ impl WindowManager {
     }
 
     pub fn manage_existing_windows(&mut self) {
-        let Some(tree) = self
+        let children = self
             .wm
-            .conn
+            .conn()
             .query_tree(self.wm.root)
             .ok()
             .and_then(|c| c.reply().ok())
-        else {
-            return;
-        };
+            .map(|t| t.children)
+            .unwrap_or_default();
 
         eprintln!(
             "[nswm][manage] scanning {} root children",
-            tree.children.len()
+            children.len()
         );
 
-        for win in tree.children {
-            let Some(attr) = self
+        for win in children {
+            let attr = self
                 .wm
-                .conn
+                .conn()
                 .get_window_attributes(win)
                 .ok()
-                .and_then(|c| c.reply().ok())
-            else {
+                .and_then(|c| c.reply().ok());
+            let Some(attr) = attr else {
                 continue;
             };
 
@@ -73,7 +73,7 @@ impl WindowManager {
 
             let geom = self
                 .wm
-                .conn
+                .conn()
                 .get_geometry(win)
                 .ok()
                 .and_then(|c| c.reply().ok());
@@ -85,10 +85,9 @@ impl WindowManager {
                 continue;
             }
 
-            // Берём окно, если оно уже отображается (VIEWABLE) ИЛИ имеет WM_STATE (Normal=1 / Iconic=3),
-            // что критично при горячем переключении с kwin_x11 или перезапуске nswm.
             let wm_state = self.wm.prop_u32(win, self.wm.atoms.wm_state).unwrap_or(0);
-            let is_client_win = attr.map_state == MapState::VIEWABLE || wm_state == 1 || wm_state == 3;
+            let is_client_win =
+                attr.map_state == MapState::VIEWABLE || wm_state == 1 || wm_state == 3;
             if !is_client_win {
                 continue;
             }
@@ -105,7 +104,6 @@ impl WindowManager {
 
             self.manage_window_inner(win, true);
 
-            // Если окно было свёрнуто в предыдущем WM (IconicState = 3), оставляем его скрытым в списке
             if wm_state == 3 {
                 self.minimize_window(win);
             }
@@ -164,7 +162,8 @@ impl WindowManager {
         }
 
         if !destroyed {
-            let _ = self.wm.conn.change_window_attributes(
+            let conn = self.wm.conn();
+            let _ = conn.change_window_attributes(
                 self.wm.root,
                 &ChangeWindowAttributesAux::new().event_mask(
                     EventMask::SUBSTRUCTURE_REDIRECT
@@ -172,15 +171,15 @@ impl WindowManager {
                         | EventMask::STRUCTURE_NOTIFY,
                 ),
             );
-            let _ = self.wm.conn.unmap_window(client);
-            let _ = self.wm.conn.reparent_window(
+            let _ = conn.unmap_window(client);
+            let _ = conn.reparent_window(
                 client,
                 self.wm.root,
                 mc.rect.x as i16,
                 mc.rect.y as i16,
             );
-            let _ = self.wm.conn.change_save_set(SetMode::DELETE, client);
-            let _ = self.wm.conn.change_window_attributes(
+            let _ = conn.change_save_set(SetMode::DELETE, client);
+            let _ = conn.change_window_attributes(
                 self.wm.root,
                 &ChangeWindowAttributesAux::new().event_mask(
                     EventMask::SUBSTRUCTURE_REDIRECT
@@ -193,14 +192,17 @@ impl WindowManager {
 
         self.wm.destroy_frame_window(mc.frame_win, mc.frame_gc);
 
-        let _ = self.wm.conn.clear_area(
-            false,
-            self.wm.root,
-            old_rect.x.max(0) as i16,
-            old_rect.y.max(0) as i16,
-            old_rect.w.max(1) as u16,
-            old_rect.h.max(1) as u16,
-        );
+        {
+            let conn = self.wm.conn();
+            let _ = conn.clear_area(
+                false,
+                self.wm.root,
+                old_rect.x.max(0) as i16,
+                old_rect.y.max(0) as i16,
+                old_rect.w.max(1) as u16,
+                old_rect.h.max(1) as u16,
+            );
+        }
 
         if self.active == Some(client) {
             self.active = None;
@@ -212,6 +214,6 @@ impl WindowManager {
         }
 
         self.sync_lua_state();
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
     }
 }

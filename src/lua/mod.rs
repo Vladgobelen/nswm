@@ -15,6 +15,7 @@ use mlua::{Function, Lua, RegistryKey, Table, Value};
 use nstk::field::Field;
 use nstk::geometry::Rect;
 use nstk::lua::{build_field, create_engine, create_isolated_env, load_chunk_isolated, BuildContext};
+use nstk::popup_window::PopupWindow;
 use nstk::DeTheme;
 use x11rb::protocol::xproto::Window;
 
@@ -176,13 +177,20 @@ impl LuaWidgetEngine {
         key: RegistryKey,
         w: i32,
         h: i32,
-        container: &mut Field,
+        dlg: &mut PopupWindow,
     ) -> Option<(i32, i32, i32, i32)> {
         let spec: Table = self.lua.registry_value(&key).ok()?;
         let x = spec.get::<i32>("x").unwrap_or(-1);
         let y = spec.get::<i32>("y").unwrap_or(-1);
         let dw = spec.get::<i32>("w").unwrap_or(w).max(100);
         let dh = spec.get::<i32>("h").unwrap_or(h).max(80);
+
+        if let Ok(grab_kbd) = spec.get::<bool>("grab_keyboard") {
+            dlg.set_grab_keyboard(grab_kbd);
+        }
+        if let Ok(close_out) = spec.get::<bool>("close_on_outside_click") {
+            dlg.set_close_on_outside_click(close_out);
+        }
 
         let mut ctx = BuildContext {
             origin: (0, 0),
@@ -194,9 +202,10 @@ impl LuaWidgetEngine {
 
         let mut root_field = build_field(&spec, &mut ctx);
         root_field.set_position(0, 0);
-        container.add_child(root_field);
+        dlg.add_child(root_field);
 
         let _ = self.lua.remove_registry_value(key);
+        let _ = self.lua.gc_step();
         Some((x, y, dw, dh))
     }
 

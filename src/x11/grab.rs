@@ -11,15 +11,17 @@ pub type WmHotkeys = Hotkeys<()>;
 
 impl X11Wm {
     pub fn set_hotkeys(&mut self, bindings: &HashMap<String, String>) {
-        self.hotkeys.clear(&self.conn, self.root);
+        let conn = self.tk.conn.borrow();
+        self.hotkeys.clear(&conn, self.root);
         if !bindings.is_empty() {
-            self.hotkeys.bind_owner(&self.conn, self.root, (), bindings);
+            self.hotkeys.bind_owner(&conn, self.root, (), bindings);
         }
     }
 
     pub fn grab_frame_click(&self, frame_win: Window) {
+        let conn = self.conn();
         for btn in [1u8, 2u8, 3u8] {
-            let _ = self.conn.grab_button(
+            let _ = conn.grab_button(
                 false,
                 frame_win,
                 EventMask::BUTTON_PRESS,
@@ -34,10 +36,9 @@ impl X11Wm {
     }
 
     pub fn ungrab_frame_click(&self, frame_win: Window) {
+        let conn = self.conn();
         for btn in [1u8, 2u8, 3u8] {
-            let _ = self
-                .conn
-                .ungrab_button(btn.into(), frame_win, ModMask::ANY);
+            let _ = conn.ungrab_button(btn.into(), frame_win, ModMask::ANY);
         }
     }
 }

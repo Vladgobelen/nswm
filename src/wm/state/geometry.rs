@@ -84,17 +84,23 @@ impl WindowManager {
         if size_changed || force_client_reconfig {
             aux = aux.width(rect.w as u32).height(rect.h as u32);
         }
-        let _ = self.wm.conn.configure_window(mc.frame_win, &aux);
+        {
+            let conn = self.wm.conn();
+            let _ = conn.configure_window(mc.frame_win, &aux);
+        }
 
         if size_changed || force_client_reconfig {
-            let _ = self.wm.conn.configure_window(
-                client,
-                &ConfigureWindowAux::new()
-                    .x(pad.left)
-                    .y(pad.top)
-                    .width(cw)
-                    .height(ch),
-            );
+            {
+                let conn = self.wm.conn();
+                let _ = conn.configure_window(
+                    client,
+                    &ConfigureWindowAux::new()
+                        .x(pad.left)
+                        .y(pad.top)
+                        .width(cw)
+                        .height(ch),
+                );
+            }
             mc.rebuild_decorations(
                 &self.wm,
                 &self.lua_engine,
@@ -102,7 +108,7 @@ impl WindowManager {
                 &mut self.scratch_buf,
             );
         }
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
         self.sync_lua_state();
     }
 }

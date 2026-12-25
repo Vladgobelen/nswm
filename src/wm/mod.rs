@@ -158,18 +158,24 @@ impl Drop for WindowManager {
         let all_clients: Vec<Window> = self.order.clone();
         for client in all_clients {
             if let Some(mc) = self.clients.remove(&client) {
-                let _ = self.wm.conn.reparent_window(
-                    client,
-                    self.wm.root,
-                    mc.rect.x as i16,
-                    mc.rect.y as i16,
-                );
+                {
+                    let conn = self.wm.conn();
+                    let _ = conn.reparent_window(
+                        client,
+                        self.wm.root,
+                        mc.rect.x as i16,
+                        mc.rect.y as i16,
+                    );
+                }
                 self.wm.set_client_wm_state(client, 1);
-                let _ = self.wm.conn.map_window(client);
+                {
+                    let conn = self.wm.conn();
+                    let _ = conn.map_window(client);
+                }
                 self.wm.destroy_frame_window(mc.frame_win, mc.frame_gc);
             }
         }
 
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
     }
 }

@@ -85,6 +85,6 @@ impl WindowManager {
         self.focus_window(client);
         self.wm.update_client_list(&self.order);
         self.sync_lua_state();
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
     }
 }

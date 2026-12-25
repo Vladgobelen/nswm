@@ -32,7 +32,8 @@ impl WindowManager {
         *self.popup_fired_key.borrow_mut() = None;
 
         let mut items = Vec::with_capacity(specs.len());
-        let slots: Rc<RefCell<Vec<Option<RegistryKey>>>> = Rc::new(RefCell::new(Vec::with_capacity(specs.len())));
+        let slots: Rc<RefCell<Vec<Option<RegistryKey>>>> =
+            Rc::new(RefCell::new(Vec::with_capacity(specs.len())));
 
         for spec in specs {
             if spec.is_separator {
@@ -125,14 +126,14 @@ impl WindowManager {
 
         let Some((sx, sy, dw, dh)) = self
             .lua_engine
-            .build_dialog_from_key(key, 380, 300, &mut dlg.field)
+            .build_dialog_from_key(key, 380, 300, &mut dlg)
         else {
             return;
         };
 
         let (px, py) = self
             .wm
-            .conn
+            .conn()
             .query_pointer(self.wm.root)
             .ok()
             .and_then(|c| c.reply().ok())
@@ -155,11 +156,12 @@ impl WindowManager {
         let _ = dlg.open();
 
         if let Some(did) = dlg.window_id() {
-            let _ = self.wm.conn.configure_window(
+            let conn = self.wm.conn();
+            let _ = conn.configure_window(
                 did,
                 &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
             );
-            let _ = self.wm.conn.flush();
+            let _ = conn.flush();
         }
 
         dlg.render_if_dirty(&self.theme);

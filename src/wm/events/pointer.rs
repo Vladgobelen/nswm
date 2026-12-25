@@ -37,9 +37,12 @@ impl WindowManager {
         let resolved = by_child.or(by_event).or(by_pt);
 
         let Some(client) = resolved else {
+            {
+                let conn = self.wm.conn();
+                let _ = conn.allow_events(Allow::REPLAY_POINTER, e.time);
+                let _ = conn.flush();
+            }
             self.wm.update_active_window(self.active.unwrap_or(x11rb::NONE));
-            let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, e.time);
-            let _ = self.wm.conn.flush();
             return;
         };
 
@@ -60,19 +63,22 @@ impl WindowManager {
             (false, 0, 0)
         };
 
+        // Немедленно размораживаем синхронный grab_button в X11 ДО любых синхронных запросов (query_tree и т.п.)
+        {
+            let mode = if !was_active && !in_padding {
+                Allow::REPLAY_POINTER
+            } else {
+                Allow::ASYNC_POINTER
+            };
+            let conn = self.wm.conn();
+            let _ = conn.allow_events(mode, e.time);
+            let _ = conn.flush();
+        }
+
         if !was_active {
             self.focus_window(client);
-            let mode = if in_padding {
-                Allow::ASYNC_POINTER
-            } else {
-                Allow::REPLAY_POINTER
-            };
-            let _ = self.wm.conn.allow_events(mode, e.time);
-            let _ = self.wm.conn.flush();
         } else {
             self.wm.update_active_window(client);
-            let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, e.time);
-            let _ = self.wm.conn.flush();
         }
 
         if !in_padding {
@@ -139,7 +145,7 @@ impl WindowManager {
 
             if fid != x11rb::NONE {
                 self.wm.set_frame_cursor(fid, target_cursor);
-                let _ = self.wm.conn.flush();
+                let _ = self.wm.conn().flush();
             }
         }
     }
@@ -186,7 +192,7 @@ impl WindowManager {
                 if mc.container.handle_hover(-1, -1) {
                     mc.render_frame(&self.wm, &self.theme, &mut self.scratch_buf);
                 }
-                let _ = self.wm.conn.flush();
+                let _ = self.wm.conn().flush();
             }
         }
     }

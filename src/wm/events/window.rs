@@ -103,11 +103,9 @@ impl WindowManager {
                     border_width: 0,
                     override_redirect: false,
                 };
-                let _ = self
-                    .wm
-                    .conn
-                    .send_event(false, e.window, EventMask::STRUCTURE_NOTIFY, ev);
-                let _ = self.wm.conn.flush();
+                let conn = self.wm.conn();
+                let _ = conn.send_event(false, e.window, EventMask::STRUCTURE_NOTIFY, ev);
+                let _ = conn.flush();
             }
         } else {
             let mut aux = ConfigureWindowAux::new();
@@ -123,8 +121,9 @@ impl WindowManager {
             if e.value_mask.contains(ConfigWindow::HEIGHT) {
                 aux = aux.height(e.height as u32);
             }
-            let _ = self.wm.conn.configure_window(e.window, &aux);
-            let _ = self.wm.conn.flush();
+            let conn = self.wm.conn();
+            let _ = conn.configure_window(e.window, &aux);
+            let _ = conn.flush();
         }
     }
 

@@ -104,7 +104,7 @@ impl WindowManager {
         }
 
         if above {
-            let _ = self.wm.conn.configure_window(
+            let _ = self.wm.conn().configure_window(
                 frame_win,
                 &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
             );
@@ -112,14 +112,14 @@ impl WindowManager {
         } else if let Some(active_id) = self.active {
             if active_id != client {
                 if let Some(act_mc) = self.clients.get(&active_id) {
-                    let _ = self.wm.conn.configure_window(
+                    let _ = self.wm.conn().configure_window(
                         act_mc.frame_win,
                         &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
                     );
                 }
                 for other in self.clients.values() {
                     if other.above && !other.hidden {
-                        let _ = self.wm.conn.configure_window(
+                        let _ = self.wm.conn().configure_window(
                             other.frame_win,
                             &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
                         );
@@ -129,7 +129,7 @@ impl WindowManager {
             }
         }
 
-        let _ = self.wm.conn.flush();
+        let _ = self.wm.conn().flush();
         self.wm
             .update_client_net_state(client, focused, hidden, maximized, fullscreen, above);
         self.sync_lua_state();

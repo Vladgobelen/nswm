@@ -22,7 +22,7 @@ impl WindowManager {
     pub(super) fn probe_client(&self, client: Window, _is_existing: bool) -> Option<ClientSpec> {
         let geom = self
             .wm
-            .conn
+            .conn()
             .get_geometry(client)
             .ok()
             .and_then(|c| c.reply().ok())?;

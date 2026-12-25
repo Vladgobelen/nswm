@@ -34,59 +34,64 @@ impl X11Wm {
             self.atoms.net_wm_window_type_utility,
         ];
 
-        self.conn.change_property32(
-            PropMode::REPLACE,
-            self.root,
-            self.atoms.net_supported,
-            AtomEnum::ATOM,
-            &supported,
-        )?;
+        {
+            let conn = self.conn();
+            conn.change_property32(
+                PropMode::REPLACE,
+                self.root,
+                self.atoms.net_supported,
+                AtomEnum::ATOM,
+                &supported,
+            )?;
 
-        for &w in &[self.root, check_win] {
-            self.conn.change_property32(
-                PropMode::REPLACE,
-                w,
-                self.atoms.net_supporting_wm_check,
-                AtomEnum::WINDOW,
-                &[check_win],
-            )?;
-            self.conn.change_property8(
-                PropMode::REPLACE,
-                w,
-                self.atoms.net_wm_name,
-                self.atoms.utf8_string,
-                b"nswm",
-            )?;
+            for &w in &[self.root, check_win] {
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    w,
+                    self.atoms.net_supporting_wm_check,
+                    AtomEnum::WINDOW,
+                    &[check_win],
+                )?;
+                conn.change_property8(
+                    PropMode::REPLACE,
+                    w,
+                    self.atoms.net_wm_name,
+                    self.atoms.utf8_string,
+                    b"nswm",
+                )?;
+            }
         }
 
         self.update_client_list(&[]);
         self.update_active_window(x11rb::NONE);
         let wa = self.compute_workarea();
         self.update_workarea(wa);
-        self.conn.flush()?;
+        self.conn().flush()?;
         Ok(())
     }
 
     pub fn update_client_list(&self, clients: &[Window]) {
-        let _ = self.conn.change_property32(
+        let conn = self.conn();
+        let _ = conn.change_property32(
             PropMode::REPLACE,
             self.root,
             self.atoms.net_client_list,
             AtomEnum::WINDOW,
             clients,
         );
-        let _ = self.conn.flush();
+        let _ = conn.flush();
     }
 
     pub fn update_active_window(&self, active: Window) {
-        let _ = self.conn.change_property32(
+        let conn = self.conn();
+        let _ = conn.change_property32(
             PropMode::REPLACE,
             self.root,
             self.atoms.net_active_window,
             AtomEnum::WINDOW,
             &[active],
         );
-        let _ = self.conn.flush();
+        let _ = conn.flush();
     }
 
     pub fn compute_workarea(&self) -> Rect {
@@ -95,25 +100,29 @@ impl X11Wm {
         let mut top = 0i32;
         let mut bottom = 0i32;
 
-        if let Ok(cookie) = self.conn.query_tree(self.root) {
-            if let Ok(tree) = cookie.reply() {
-                for win in tree.children {
-                    let sp = self.prop_u32_vec(win, self.atoms.net_wm_strut_partial, 12);
-                    if sp.len() >= 4 {
-                        left = left.max(sp[0] as i32);
-                        right = right.max(sp[1] as i32);
-                        top = top.max(sp[2] as i32);
-                        bottom = bottom.max(sp[3] as i32);
-                        continue;
-                    }
-                    let s = self.prop_u32_vec(win, self.atoms.net_wm_strut, 4);
-                    if s.len() >= 4 {
-                        left = left.max(s[0] as i32);
-                        right = right.max(s[1] as i32);
-                        top = top.max(s[2] as i32);
-                        bottom = bottom.max(s[3] as i32);
-                    }
-                }
+        let children = self
+            .conn()
+            .query_tree(self.root)
+            .ok()
+            .and_then(|c| c.reply().ok())
+            .map(|t| t.children)
+            .unwrap_or_default();
+
+        for win in children {
+            let sp = self.prop_u32_vec(win, self.atoms.net_wm_strut_partial, 12);
+            if sp.len() >= 4 {
+                left = left.max(sp[0] as i32);
+                right = right.max(sp[1] as i32);
+                top = top.max(sp[2] as i32);
+                bottom = bottom.max(sp[3] as i32);
+                continue;
+            }
+            let s = self.prop_u32_vec(win, self.atoms.net_wm_strut, 4);
+            if s.len() >= 4 {
+                left = left.max(s[0] as i32);
+                right = right.max(s[1] as i32);
+                top = top.max(s[2] as i32);
+                bottom = bottom.max(s[3] as i32);
             }
         }
 
@@ -132,13 +141,14 @@ impl X11Wm {
             wa.w.max(1) as u32,
             wa.h.max(1) as u32,
         ];
-        let _ = self.conn.change_property32(
+        let conn = self.conn();
+        let _ = conn.change_property32(
             PropMode::REPLACE,
             self.root,
             self.atoms.net_workarea,
             AtomEnum::CARDINAL,
             &data,
         );
-        let _ = self.conn.flush();
+        let _ = conn.flush();
     }
 }

@@ -1,4 +1,4 @@
-//! Подключение к X11 и захват управления WM.
+//! Подключение к X11 и захват управления WM поверх единого `Rc<X11Backend>`.
 
 pub mod actions;
 pub mod atoms;
@@ -7,7 +7,9 @@ pub mod frame;
 pub mod grab;
 pub mod props;
 
-use nstk::x11::Cursors;
+use std::rc::Rc;
+
+use nstk::x11::{Cursors, X11Backend};
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     ChangeWindowAttributesAux, ConnectionExt as _, EventMask, Window,
@@ -18,7 +20,7 @@ pub use atoms::Atoms;
 use grab::WmHotkeys;
 
 pub struct X11Wm {
-    pub conn: RustConnection,
+    pub tk: Rc<X11Backend>,
     pub screen_num: usize,
     pub root: Window,
     pub screen_w: i32,
@@ -52,11 +54,18 @@ impl X11Wm {
         let _ = conn.clear_area(false, root, 0, 0, 0, 0);
 
         let atoms = Atoms::intern(&conn)?;
-        let cursors = Cursors::load(&conn)?;
-        cursors.apply(&conn, root, cursors.normal);
+        conn.flush()?;
 
-        let wm = Self {
-            conn,
+        let tk = Rc::new(X11Backend::from_connection(conn, screen_num)?);
+        let cursors = tk.cursors;
+        {
+            let conn_ref = tk.conn.borrow();
+            cursors.apply(&conn_ref, root, cursors.normal);
+            let _ = conn_ref.flush();
+        }
+
+        Ok(Self {
+            tk,
             screen_num,
             root,
             screen_w,
@@ -64,8 +73,11 @@ impl X11Wm {
             atoms,
             cursors,
             hotkeys: WmHotkeys::default(),
-        };
-        wm.conn.flush()?;
-        Ok(wm)
+        })
+    }
+
+    #[inline]
+    pub fn conn(&self) -> std::cell::Ref<'_, RustConnection> {
+        self.tk.conn.borrow()
     }
 }

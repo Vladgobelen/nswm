@@ -27,11 +27,11 @@ impl WindowManager {
                         m.close();
                     }
                     let _ = self.x11_tk.ungrab_pointer();
-                    let _ = self
-                        .wm
-                        .conn
-                        .allow_events(Allow::REPLAY_POINTER, x11rb::CURRENT_TIME);
-                    let _ = self.wm.conn.flush();
+                    {
+                        let conn = self.wm.conn();
+                        let _ = conn.allow_events(Allow::REPLAY_POINTER, e.time);
+                        let _ = conn.flush();
+                    }
                     self.flush_lua_commands();
                     return;
                 }
@@ -49,11 +49,11 @@ impl WindowManager {
                 if closed {
                     self.active_popup = None;
                     let _ = self.x11_tk.ungrab_pointer();
-                    let _ = self
-                        .wm
-                        .conn
-                        .allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
-                    let _ = self.wm.conn.flush();
+                    {
+                        let conn = self.wm.conn();
+                        let _ = conn.allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
+                        let _ = conn.flush();
+                    }
                 }
                 self.flush_lua_commands();
                 return;
@@ -62,6 +62,7 @@ impl WindowManager {
 
         if !self.dialogs.is_empty() {
             let mut matched_key = None;
+            let mut outside_close_keys = Vec::new();
             match &ev {
                 Event::ButtonPress(e) => {
                     let (ax, ay) = (e.root_x as i32, e.root_y as i32);
@@ -71,11 +72,12 @@ impl WindowManager {
                             break;
                         }
                     }
-                    if matched_key.is_none() && self.dialogs.contains_key("alt_tab") {
-                        if let Some(mut dlg) = self.dialogs.remove("alt_tab") {
-                            dlg.close();
+                    if matched_key.is_none() {
+                        for (k, dlg) in &self.dialogs {
+                            if dlg.closes_on_outside_click() {
+                                outside_close_keys.push(k.clone());
+                            }
                         }
-                        self.ungrab_keyboard();
                     }
                 }
                 Event::ButtonRelease(e) => {
@@ -115,13 +117,23 @@ impl WindowManager {
                 _ => {}
             }
 
+            if !outside_close_keys.is_empty() {
+                for k in outside_close_keys {
+                    if let Some(mut dlg) = self.dialogs.remove(&k) {
+                        if dlg.grabs_keyboard() {
+                            self.keyboard_grabbed = false;
+                        }
+                        dlg.close();
+                    }
+                }
+                let _ = self.lua_engine.lua.gc_step();
+            }
+
             if let Some(k) = matched_key {
-                if let Event::ButtonPress(_) = &ev {
-                    let _ = self
-                        .wm
-                        .conn
-                        .allow_events(Allow::ASYNC_POINTER, x11rb::CURRENT_TIME);
-                    let _ = self.wm.conn.flush();
+                if let Event::ButtonPress(e) = &ev {
+                    let conn = self.wm.conn();
+                    let _ = conn.allow_events(Allow::ASYNC_POINTER, e.time);
+                    let _ = conn.flush();
                 }
                 let mut should_remove = false;
                 if let Some(dlg) = self.dialogs.get_mut(&k) {
@@ -131,7 +143,13 @@ impl WindowManager {
                     }
                 }
                 if should_remove {
-                    self.dialogs.remove(&k);
+                    if let Some(mut dlg) = self.dialogs.remove(&k) {
+                        if dlg.grabs_keyboard() {
+                            self.keyboard_grabbed = false;
+                        }
+                        dlg.close();
+                    }
+                    let _ = self.lua_engine.lua.gc_step();
                 }
                 self.flush_lua_commands();
                 return;
@@ -143,8 +161,9 @@ impl WindowManager {
                 if self.should_manage(e.window) {
                     self.manage_window(e.window);
                 } else {
-                    let _ = self.wm.conn.map_window(e.window);
-                    let _ = self.wm.conn.flush();
+                    let conn = self.wm.conn();
+                    let _ = conn.map_window(e.window);
+                    let _ = conn.flush();
                 }
             }
             Event::UnmapNotify(e) => self.on_unmap_notify(e),

@@ -1,4 +1,4 @@
-//! Прямое создание, отрисовка и уничтожение X11-окон рамок в основном соединении `X11Wm`.
+//! Прямое создание, отрисовка и уничтожение X11-окон рамок в едином `X11Wm`.
 
 use nstk::buffer::PixelBuffer;
 use nstk::geometry::Rect;
@@ -21,10 +21,11 @@ impl X11Wm {
         &self,
         rect: Rect,
     ) -> Result<FrameSurface, Box<dyn std::error::Error>> {
-        let win = self.conn.generate_id()?;
-        let gc = self.conn.generate_id()?;
+        let conn = self.conn();
+        let win = conn.generate_id()?;
+        let gc = conn.generate_id()?;
 
-        let screen = &self.conn.setup().roots[self.screen_num];
+        let screen = &conn.setup().roots[self.screen_num];
         let depth = screen.root_depth;
         let visual = screen.root_visual;
 
@@ -42,7 +43,7 @@ impl X11Wm {
             .override_redirect(1)
             .event_mask(mask);
 
-        self.conn.create_window(
+        conn.create_window(
             depth,
             win,
             self.root,
@@ -55,14 +56,15 @@ impl X11Wm {
             visual,
             &aux,
         )?;
-        self.conn.create_gc(gc, win, &CreateGCAux::new())?;
-        self.conn.flush()?;
+        conn.create_gc(gc, win, &CreateGCAux::new())?;
+        conn.flush()?;
 
         Ok(FrameSurface { win, gc, depth })
     }
 
     pub fn map_frame_above(&self, win: Window, rect: Rect) {
-        let _ = self.conn.configure_window(
+        let conn = self.conn();
+        let _ = conn.configure_window(
             win,
             &ConfigureWindowAux::new()
                 .x(rect.x)
@@ -71,19 +73,20 @@ impl X11Wm {
                 .height(rect.h.max(1) as u32)
                 .stack_mode(StackMode::ABOVE),
         );
-        let _ = self.conn.map_window(win);
+        let _ = conn.map_window(win);
     }
 
     pub fn destroy_frame_window(&self, win: Window, gc: Gcontext) {
-        let _ = self.conn.unmap_window(win);
-        let _ = self.conn.free_gc(gc);
-        let _ = self.conn.destroy_window(win);
+        let conn = self.conn();
+        let _ = conn.unmap_window(win);
+        let _ = conn.free_gc(gc);
+        let _ = conn.destroy_window(win);
     }
 
     pub fn set_frame_cursor(&self, win: Window, cursor: u32) {
-        let _ = self
-            .conn
-            .change_window_attributes(win, &ChangeWindowAttributesAux::new().cursor(cursor));
+        let conn = self.conn();
+        let _ =
+            conn.change_window_attributes(win, &ChangeWindowAttributesAux::new().cursor(cursor));
     }
 
     /// Отправить готовую полосу декораций напрямую в X11 без промежуточных аллокаций.
@@ -104,7 +107,8 @@ impl X11Wm {
         }
         let slice = &buf.data[..len];
         let bytes: &[u8] = bytemuck::cast_slice(slice);
-        let _ = self.conn.put_image(
+        let conn = self.conn();
+        let _ = conn.put_image(
             ImageFormat::Z_PIXMAP,
             win,
             gc,
@@ -119,6 +123,6 @@ impl X11Wm {
     }
 
     pub fn flush(&self) {
-        let _ = self.conn.flush();
+        let _ = self.conn().flush();
     }
 }
