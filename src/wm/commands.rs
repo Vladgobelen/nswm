@@ -143,6 +143,9 @@ impl WindowManager {
                     }
                     WmCommand::CloseDialog(name) => {
                         if let Some(mut dlg) = self.dialogs.remove(&name) {
+                            if dlg.grabs_keyboard() {
+                                self.keyboard_grabbed = false;
+                            }
                             dlg.close();
                         }
                     }

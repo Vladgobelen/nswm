@@ -7,6 +7,7 @@ pub mod frame;
 pub mod grab;
 pub mod props;
 
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use nstk::x11::{Cursors, X11Backend};
@@ -28,6 +29,7 @@ pub struct X11Wm {
     pub atoms: Atoms,
     pub cursors: Cursors,
     pub hotkeys: WmHotkeys,
+    pub hotkey_bindings: HashMap<String, String>,
 }
 
 impl X11Wm {
@@ -73,6 +75,7 @@ impl X11Wm {
             atoms,
             cursors,
             hotkeys: WmHotkeys::default(),
+            hotkey_bindings: HashMap::new(),
         })
     }
 

@@ -11,10 +11,18 @@ pub type WmHotkeys = Hotkeys<()>;
 
 impl X11Wm {
     pub fn set_hotkeys(&mut self, bindings: &HashMap<String, String>) {
+        for (k, v) in bindings {
+            if v.trim().is_empty() {
+                self.hotkey_bindings.remove(k);
+            } else {
+                self.hotkey_bindings.insert(k.clone(), v.clone());
+            }
+        }
         let conn = self.tk.conn.borrow();
         self.hotkeys.clear(&conn, self.root);
-        if !bindings.is_empty() {
-            self.hotkeys.bind_owner(&conn, self.root, (), bindings);
+        if !self.hotkey_bindings.is_empty() {
+            self.hotkeys
+                .bind_owner(&conn, self.root, (), &self.hotkey_bindings);
         }
     }
 
