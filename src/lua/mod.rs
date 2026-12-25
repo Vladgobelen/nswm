@@ -154,6 +154,7 @@ impl LuaWidgetEngine {
             parent_size: Some((win.w, win.h)),
             state: None,
             use_anchor: true,
+            update_existing: false,
             cursor_zones: Vec::new(),
         };
 
@@ -200,6 +201,7 @@ impl LuaWidgetEngine {
             parent_size: Some((dw, dh)),
             state: None,
             use_anchor: true,
+            update_existing: false,
             cursor_zones: Vec::new(),
         };
 

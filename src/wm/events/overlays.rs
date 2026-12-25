@@ -21,6 +21,7 @@ impl WindowManager {
                     if let Some(mut m) = self.active_popup.take() {
                         m.close();
                     }
+                    self.clear_popup_keys();
                     let _ = self.x11_tk.ungrab_pointer();
                     {
                         let conn = self.wm.conn();
@@ -28,6 +29,7 @@ impl WindowManager {
                         let _ = conn.flush();
                     }
                     self.flush_lua_commands();
+                    let _ = self.lua_engine.lua.gc_step();
                     return true;
                 }
             }
@@ -51,6 +53,10 @@ impl WindowManager {
                     }
                 }
                 self.flush_lua_commands();
+                if closed {
+                    self.clear_popup_keys();
+                    let _ = self.lua_engine.lua.gc_step();
+                }
                 return true;
             }
         }
