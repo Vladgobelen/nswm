@@ -1,7 +1,6 @@
-//! Движок Lua-виджетов для `nswm`: единый `Rc<Lua>` + изоляция `_ENV` на каждый виджет.
+//! Движок Lua-виджетов для `nswm` поверх единого `nstk::lua`.
 
 pub mod api;
-pub mod field_builder;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -11,6 +10,7 @@ use std::rc::Rc;
 use mlua::{Function, Lua, MultiValue, RegistryKey, Table, Value};
 use nstk::field::Field;
 use nstk::geometry::Rect;
+use nstk::lua::{build_field, create_engine, create_isolated_env, load_chunk_isolated, BuildContext};
 use x11rb::protocol::xproto::Window;
 
 use crate::theme::WmTheme;
@@ -59,6 +59,8 @@ pub enum WmCommand {
     SetBorderless(Window, bool),
     SetPadding(Window, Padding),
     MoveResize(Window, Rect),
+    BeginMove(Window),
+    BeginResize(Window, String),
     GrabPointer(String),
     UngrabPointer,
     GrabKeyboard,
@@ -96,15 +98,14 @@ pub struct LuaWidgetEngine {
     pub lua: Rc<Lua>,
     pub widgets: Vec<(String, Table)>,
     pub queue: Rc<RefCell<Vec<WmCommand>>>,
-    pub callback_queue: Rc<RefCell<Vec<Function>>>,
     pub rules_cache: Rc<RefCell<HashMap<Window, RuleSnapshot>>>,
 }
 
 impl LuaWidgetEngine {
     pub fn new(workarea: Rect, screen: (i32, i32)) -> Result<Self, Box<dyn std::error::Error>> {
-        let lua = Rc::new(Lua::new());
+        let wdir = widgets_dir();
+        let lua = create_engine(&[wdir.as_path()])?;
         let queue = Rc::new(RefCell::new(Vec::new()));
-        let callback_queue = Rc::new(RefCell::new(Vec::new()));
         let rules_cache = Rc::new(RefCell::new(HashMap::new()));
 
         api::install_wm_api(
@@ -119,7 +120,6 @@ impl LuaWidgetEngine {
             lua,
             widgets: Vec::new(),
             queue,
-            callback_queue,
             rules_cache,
         };
         engine.load_all_widgets();
@@ -191,28 +191,16 @@ impl LuaWidgetEngine {
             if !script.exists() {
                 continue;
             }
-            let Ok(code) = std::fs::read_to_string(&script) else {
+            let Ok(env) = create_isolated_env(&self.lua) else {
                 continue;
             };
-
-            let Ok(env) = self.lua.create_table() else {
-                continue;
-            };
-            if let Ok(meta) = self.lua.create_table() {
-                let _ = meta.set("__index", self.lua.globals());
-                env.set_metatable(Some(meta));
-            }
-
-            match self
-                .lua
-                .load(&code)
-                .set_name(&id)
-                .set_environment(env)
-                .eval::<Table>()
-            {
-                Ok(tbl) => {
+            match load_chunk_isolated(&self.lua, &script, &id, env) {
+                Ok(Value::Table(tbl)) => {
                     eprintln!("[nswm][lua] loaded widget '{}'", id);
                     self.widgets.push((id, tbl));
+                }
+                Ok(_) => {
+                    eprintln!("[nswm][lua] widget '{}' did not return a table", id);
                 }
                 Err(e) => {
                     eprintln!("[nswm][lua] error loading '{}': {e}", id);
@@ -226,12 +214,19 @@ impl LuaWidgetEngine {
         win: &WinSnapshot,
         container: &mut Field,
     ) -> Vec<(Rect, String)> {
-        let mut cursor_zones = Vec::new();
         if win.borderless || win.fullscreen {
-            return cursor_zones;
+            return Vec::new();
         }
         let Ok(wt) = api::win_to_lua(&self.lua, win) else {
-            return cursor_zones;
+            return Vec::new();
+        };
+
+        let mut ctx = BuildContext {
+            origin: (0, 0),
+            parent_size: Some((win.w, win.h)),
+            state: None,
+            use_anchor: true,
+            cursor_zones: Vec::new(),
         };
 
         for (id, tbl) in &self.widgets {
@@ -240,17 +235,8 @@ impl LuaWidgetEngine {
             };
             match func.call::<Value>(wt.clone()) {
                 Ok(Value::Table(spec)) => {
-                    if let Some(child) = field_builder::build_field(
-                        &self.lua,
-                        &spec,
-                        (0, 0),
-                        win.w,
-                        win.h,
-                        Rc::clone(&self.callback_queue),
-                        &mut cursor_zones,
-                    ) {
-                        container.add_child(child);
-                    }
+                    let child = build_field(&spec, &mut ctx);
+                    container.add_child(child);
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -258,7 +244,7 @@ impl LuaWidgetEngine {
                 }
             }
         }
-        cursor_zones
+        ctx.cursor_zones
     }
 
     pub fn build_dialog_from_key(
@@ -273,21 +259,19 @@ impl LuaWidgetEngine {
         let y = spec.get::<i32>("y").unwrap_or(-1);
         let dw = spec.get::<i32>("w").unwrap_or(w).max(100);
         let dh = spec.get::<i32>("h").unwrap_or(h).max(80);
-        let mut dummy_zones = Vec::new();
-        if let Some(mut root_field) = field_builder::build_field(
-            &self.lua,
-            &spec,
-            (0, 0),
-            dw,
-            dh,
-            Rc::clone(&self.callback_queue),
-            &mut dummy_zones,
-        ) {
-            // x/y в корневой таблице задают позицию самого окна на экране,
-            // внутри окна диалога корневой контейнер должен быть в (0, 0)!
-            root_field.set_position(0, 0);
-            container.add_child(root_field);
-        }
+
+        let mut ctx = BuildContext {
+            origin: (0, 0),
+            parent_size: Some((dw, dh)),
+            state: None,
+            use_anchor: true,
+            cursor_zones: Vec::new(),
+        };
+
+        let mut root_field = build_field(&spec, &mut ctx);
+        root_field.set_position(0, 0);
+        container.add_child(root_field);
+
         let _ = self.lua.remove_registry_value(key);
         Some((x, y, dw, dh))
     }
@@ -406,12 +390,6 @@ impl LuaWidgetEngine {
     }
 
     pub fn drain_commands(&self) -> Vec<WmCommand> {
-        let cbs: Vec<Function> = std::mem::take(&mut *self.callback_queue.borrow_mut());
-        for cb in cbs {
-            if let Err(e) = cb.call::<()>(()) {
-                eprintln!("[nswm][lua] callback error: {e}");
-            }
-        }
         std::mem::take(&mut *self.queue.borrow_mut())
     }
 }

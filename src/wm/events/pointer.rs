@@ -1,4 +1,4 @@
-//! Обработка указателя: клики по декорациям, курсоры и маршрутизация граба в Lua.
+//! Обработка указателя: клики по декорациям, нативный drag/resize, курсоры и граб Lua.
 
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,7 @@ impl WindowManager {
     pub(super) fn on_button_press(&mut self, e: ButtonPressEvent) {
         let rx = e.root_x as i32;
         let ry = e.root_y as i32;
+        self.last_ptr = (rx, ry);
         self.lua_engine.update_cursor(rx, ry);
 
         let by_event = self.resolve_client(e.event);
@@ -36,6 +37,7 @@ impl WindowManager {
         let resolved = by_child.or(by_event).or(by_pt);
 
         let Some(client) = resolved else {
+            self.wm.update_active_window(self.active.unwrap_or(x11rb::NONE));
             let _ = self.wm.conn.allow_events(Allow::REPLAY_POINTER, e.time);
             let _ = self.wm.conn.flush();
             return;
@@ -68,6 +70,7 @@ impl WindowManager {
             let _ = self.wm.conn.allow_events(mode, e.time);
             let _ = self.wm.conn.flush();
         } else {
+            self.wm.update_active_window(client);
             let _ = self.wm.conn.allow_events(Allow::ASYNC_POINTER, e.time);
             let _ = self.wm.conn.flush();
         }
@@ -91,7 +94,17 @@ impl WindowManager {
     pub(super) fn on_motion_notify(&mut self, e: MotionNotifyEvent) {
         let rx = e.root_x as i32;
         let ry = e.root_y as i32;
+        self.last_ptr = (rx, ry);
         self.lua_engine.update_cursor(rx, ry);
+
+        if self.drag_op.is_some() {
+            if self.last_motion.elapsed() < Duration::from_millis(8) {
+                return;
+            }
+            self.last_motion = Instant::now();
+            self.update_window_drag(rx, ry);
+            return;
+        }
 
         if self.pointer_grabbed {
             if self.last_motion.elapsed() < Duration::from_millis(16) {
@@ -134,7 +147,14 @@ impl WindowManager {
     pub(super) fn on_button_release(&mut self, e: ButtonReleaseEvent) {
         let rx = e.root_x as i32;
         let ry = e.root_y as i32;
+        self.last_ptr = (rx, ry);
         self.lua_engine.update_cursor(rx, ry);
+
+        if self.drag_op.is_some() {
+            self.update_window_drag(rx, ry);
+            self.finish_window_drag();
+            return;
+        }
 
         if self.pointer_grabbed {
             self.lua_engine.on_pointer_motion(rx, ry);

@@ -99,6 +99,8 @@ impl WindowManager {
                     WmCommand::SetBorderless(id, v) => self.set_borderless(id, v),
                     WmCommand::SetPadding(id, pad) => self.set_window_padding(id, pad),
                     WmCommand::MoveResize(id, r) => self.apply_client_geometry(id, r),
+                    WmCommand::BeginMove(id) => self.begin_window_move(id),
+                    WmCommand::BeginResize(id, edges) => self.begin_window_resize(id, &edges),
                     WmCommand::GrabPointer(cursor) => self.grab_pointer(&cursor),
                     WmCommand::UngrabPointer => self.ungrab_pointer(),
                     WmCommand::GrabKeyboard => self.grab_keyboard(),

@@ -13,12 +13,12 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
-use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
 use nstk::color::Color;
 use nstk::field::{Field, Theme};
 use nstk::font::Font;
 use nstk::x11::window::WindowType;
 use nstk::x11::X11Backend;
+use nstk::DirWatcher;
 use x11rb::connection::Connection;
 
 use lua::LuaWidgetEngine;
@@ -62,20 +62,6 @@ fn load_theme() -> Result<Theme, Box<dyn std::error::Error>> {
     })
 }
 
-fn setup_theme_watcher() -> Option<Inotify> {
-    let cfg_path = theme::settings_path();
-    let dir = cfg_path.parent()?;
-    let _ = std::fs::create_dir_all(dir);
-
-    let inotify = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).ok()?;
-    let flags = AddWatchFlags::IN_CLOSE_WRITE
-        | AddWatchFlags::IN_MOVED_TO
-        | AddWatchFlags::IN_CREATE
-        | AddWatchFlags::IN_DELETE;
-    inotify.add_watch(dir, flags).ok()?;
-    Some(inotify)
-}
-
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     eprintln!("[nswm] starting");
 
@@ -102,7 +88,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut manager = WindowManager::new(wm_x11, Rc::clone(&tk_x11), theme, lua_engine);
     manager.manage_existing_windows();
 
-    let theme_watcher = setup_theme_watcher();
+    let theme_watcher = theme::settings_path()
+        .parent()
+        .and_then(|dir| DirWatcher::new(dir).ok());
 
     while RUNNING.load(Ordering::SeqCst) {
         let (wm_ready, tk_ready, theme_changed) = {
@@ -114,9 +102,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             ));
             fds.push(PollFd::new(tk_conn.stream().as_fd(), PollFlags::POLLIN));
 
-            let watcher_idx = if let Some(ref ino) = theme_watcher {
+            let watcher_idx = if let Some(ref dw) = theme_watcher {
                 let idx = fds.len();
-                fds.push(PollFd::new(ino.as_fd(), PollFlags::POLLIN));
+                fds.push(PollFd::new(dw.as_fd(), PollFlags::POLLIN));
                 Some(idx)
             } else {
                 None
@@ -146,24 +134,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         };
 
         if theme_changed {
-            if let Some(ref ino) = theme_watcher {
-                let _ = ino.read_events();
+            if let Some(ref dw) = theme_watcher {
+                dw.drain();
             }
             let wm_th = WmTheme::load_current();
             manager.theme.bg = Color(wm_th.panel_bg);
             manager.theme.fg = Color(wm_th.panel_fg);
             manager.lua_engine.reload_theme(&wm_th);
-            let ids: Vec<_> = manager.clients.keys().copied().collect();
-            for id in ids {
-                if let Some(mc) = manager.clients.get_mut(&id) {
-                    mc.rebuild_decorations(
-                        &manager.wm,
-                        &manager.lua_engine,
-                        &manager.theme,
-                        &mut manager.scratch_buf,
-                    );
-                }
-            }
+            manager.rebuild_all_decorations();
         }
 
         if wm_ready {

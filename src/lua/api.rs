@@ -1,4 +1,4 @@
-//! Lua API `wm` для виджетов оконного менеджера.
+//! Lua API `wm` для виджетов оконного менеджера (без подмены `field` из `nstk`).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -170,6 +170,18 @@ pub fn install_wm_api(
     push_id_cmd!("refresh_decorations", WmCommand::RefreshDecorations);
     push_id_cmd!("save_geometry", WmCommand::SaveGeometry);
     push_id_cmd!("reset_rule", WmCommand::ResetRule);
+    push_id_cmd!("begin_move", WmCommand::BeginMove);
+
+    {
+        let q = Rc::clone(&queue);
+        wm.set(
+            "begin_resize",
+            lua.create_function(move |_, (_this, id, edges): (Table, u32, String)| {
+                q.borrow_mut().push(WmCommand::BeginResize(id, edges));
+                Ok(())
+            })?,
+        )?;
+    }
 
     {
         let q = Rc::clone(&queue);
@@ -337,11 +349,6 @@ pub fn install_wm_api(
             })?,
         )?;
     }
-
-    lua.globals().set(
-        "field",
-        lua.create_function(|_, tbl: Table| Ok(tbl))?,
-    )?;
 
     lua.globals().set("wm", wm)?;
     Ok(())

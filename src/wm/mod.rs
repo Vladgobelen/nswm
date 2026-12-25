@@ -2,6 +2,7 @@
 
 pub mod client;
 pub mod commands;
+pub mod drag_op;
 pub mod events;
 pub mod grab;
 pub mod manage;
@@ -29,6 +30,8 @@ use crate::lua::{LuaWidgetEngine, RuleSnapshot, WinSnapshot};
 use crate::store::WindowStore;
 use crate::x11::X11Wm;
 
+use drag_op::WindowDragOp;
+
 pub struct WindowManager {
     pub wm: X11Wm,
     pub x11_tk: Rc<X11Backend>,
@@ -43,6 +46,8 @@ pub struct WindowManager {
     pub pointer_grabbed: bool,
     pub keyboard_grabbed: bool,
     pub last_motion: Instant,
+    pub last_ptr: (i32, i32),
+    pub drag_op: Option<WindowDragOp>,
     pub workarea: Rect,
     pub active_popup: Option<PopupMenu>,
     pub popup_fired_key: Rc<RefCell<Option<RegistryKey>>>,
@@ -75,6 +80,8 @@ impl WindowManager {
             pointer_grabbed: false,
             keyboard_grabbed: false,
             last_motion: Instant::now(),
+            last_ptr: (0, 0),
+            drag_op: None,
             workarea,
             active_popup: None,
             popup_fired_key: Rc::new(RefCell::new(None)),
@@ -143,6 +150,7 @@ impl Drop for WindowManager {
         if let Some(mut popup) = self.active_popup.take() {
             popup.close();
         }
+        self.clear_popup_keys();
         for (_, mut dlg) in self.dialogs.drain() {
             dlg.close();
         }
