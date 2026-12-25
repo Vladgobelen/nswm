@@ -2,7 +2,7 @@
 
 use mlua::{Function, MultiValue, RegistryKey, Value};
 
-use super::api;
+use super::convert::win_to_lua;
 use super::types::WinSnapshot;
 use super::LuaWidgetEngine;
 
@@ -17,7 +17,7 @@ impl LuaWidgetEngine {
         let Ok(func) = tbl.get::<Function>("on_window_open") else {
             return;
         };
-        let Ok(wt) = api::win_to_lua(&self.lua, win) else {
+        let Ok(wt) = win_to_lua(&self.lua, win) else {
             return;
         };
         if let Err(e) = func.call::<()>(wt) {

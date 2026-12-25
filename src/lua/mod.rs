@@ -1,6 +1,7 @@
 //! Движок Lua-виджетов для `nswm` поверх единого `nstk::lua`.
 
 pub mod api;
+pub mod convert;
 pub mod dispatch;
 pub mod types;
 
@@ -18,6 +19,8 @@ use nstk::lua::{build_field, create_engine, create_isolated_env, load_chunk_isol
 use nstk::popup_window::PopupWindow;
 use nstk::DeTheme;
 use x11rb::protocol::xproto::Window;
+
+use convert::{build_theme_table, win_to_lua};
 
 pub struct LuaWidgetEngine {
     pub lua: Rc<Lua>,
@@ -53,7 +56,7 @@ impl LuaWidgetEngine {
 
     pub fn reload_theme(&self, th: &DeTheme) {
         if let Ok(wm) = self.lua.globals().get::<Table>("wm") {
-            if let Ok(tbl) = api::build_theme_table(&self.lua, th) {
+            if let Ok(tbl) = build_theme_table(&self.lua, th) {
                 let _ = wm.set("_theme", tbl);
             }
         }
@@ -86,7 +89,7 @@ impl LuaWidgetEngine {
             return;
         };
         for (i, w) in wins.iter().enumerate() {
-            if let Ok(wt) = api::win_to_lua(&self.lua, w) {
+            if let Ok(wt) = win_to_lua(&self.lua, w) {
                 let _ = tbl.set(i + 1, wt);
             }
         }
@@ -142,7 +145,7 @@ impl LuaWidgetEngine {
         if win.borderless || win.fullscreen {
             return Vec::new();
         }
-        let Ok(wt) = api::win_to_lua(&self.lua, win) else {
+        let Ok(wt) = win_to_lua(&self.lua, win) else {
             return Vec::new();
         };
 
