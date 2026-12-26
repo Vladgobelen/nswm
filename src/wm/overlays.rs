@@ -3,23 +3,23 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use mlua::RegistryKey;
 use nstk::color::Color;
 use nstk::geometry::Rect;
+use nstk::lua::ScriptValueKey;
 use nstk::popup_menu::{MenuActionKind, PopupMenu, PopupMenuItem, PopupStyle};
 use nstk::popup_window::{PopupWindow, PopupWindowStyle};
 use nstk::DeTheme;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, StackMode};
 
-use crate::lua::PopupItemSpec;
+use crate::wm::wm_api::PopupItemSpec;
 
 use super::WindowManager;
 
 impl WindowManager {
     pub fn clear_popup_keys(&mut self) {
         for k in self.popup_keys.drain(..) {
-            let _ = self.lua_engine.lua.remove_registry_value(k);
+            self.lua_engine.remove_registry_key(k);
         }
     }
 
@@ -49,7 +49,7 @@ impl WindowManager {
             items.push(item);
         }
 
-        let slots: Rc<RefCell<Vec<Option<RegistryKey>>>> = Rc::new(RefCell::new(raw_keys));
+        let slots: Rc<RefCell<Vec<Option<ScriptValueKey>>>> = Rc::new(RefCell::new(raw_keys));
         let fired_cell = Rc::clone(&self.popup_fired_key);
         let exec_slots = Rc::clone(&slots);
 
@@ -92,7 +92,7 @@ impl WindowManager {
         }
     }
 
-    pub fn open_lua_dialog(&mut self, name: String, key: RegistryKey) {
+    pub fn open_lua_dialog(&mut self, name: String, key: ScriptValueKey) {
         if let Some(mut old) = self.dialogs.remove(&name) {
             old.close();
         }
@@ -117,7 +117,7 @@ impl WindowManager {
         ) {
             Ok(w) => w,
             Err(_) => {
-                let _ = self.lua_engine.lua.remove_registry_value(key);
+                self.lua_engine.remove_registry_key(key);
                 return;
             }
         };

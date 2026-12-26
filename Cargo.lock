@@ -320,6 +320,7 @@ dependencies = [
  "mlua",
  "nix",
  "png",
+ "serde",
  "serde_json",
  "ttf-parser",
  "x11rb",
@@ -331,7 +332,6 @@ version = "0.3.0"
 dependencies = [
  "bytemuck",
  "ctrlc",
- "mlua",
  "nix",
  "nstk",
  "serde",

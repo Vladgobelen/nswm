@@ -4,7 +4,7 @@ use nstk::geometry::Rect;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConfigureWindowAux, ConnectionExt as _, Window};
 
-use crate::lua::Padding;
+use crate::wm::wm_api::Padding;
 use crate::wm::WindowManager;
 
 impl WindowManager {

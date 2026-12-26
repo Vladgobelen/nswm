@@ -5,7 +5,7 @@ use nstk::field::{Field, Invalidate, Theme};
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::{Gcontext, Window};
 
-use crate::lua::{LuaWidgetEngine, Padding, WinSnapshot};
+use crate::wm::wm_api::{Padding, WinSnapshot, WmHost};
 use crate::x11::X11Wm;
 
 pub struct ManagedClient {
@@ -115,7 +115,7 @@ impl ManagedClient {
     pub fn rebuild_decorations(
         &mut self,
         wm: &X11Wm,
-        lua: &LuaWidgetEngine,
+        lua: &WmHost,
         theme: &Theme,
         scratch_buf: &mut PixelBuffer,
     ) {

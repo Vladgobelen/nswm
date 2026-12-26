@@ -3,7 +3,7 @@
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::Window;
 
-use crate::lua::Padding;
+use crate::wm::wm_api::Padding;
 use crate::wm::WindowManager;
 
 impl WindowManager {
@@ -216,7 +216,7 @@ impl WindowManager {
             self.apply_client_geometry_force(client, rect);
         } else {
             mc.padding = Padding::ZERO;
-            for idx in 0..self.lua_engine.widgets.len() {
+            for idx in 0..self.lua_engine.widget_count() {
                 if let Some(snap) = self.clients.get(&client).map(|c| c.snapshot()) {
                     self.lua_engine.on_window_open_single(idx, &snap);
                     self.flush_lua_commands();

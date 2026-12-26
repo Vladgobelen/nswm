@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
-//! nswm — минимальный репарентинг-WM для NSDE на базе единого X11-соединения, nstk и Lua-виджетов.
+//! nswm — минимальный репарентинг-WM для NSDE на базе единого X11-соединения и тулкита nstk.
 
-mod lua;
 mod store;
 mod wm;
 mod x11;
@@ -17,7 +16,7 @@ use nstk::font::Font;
 use nstk::x11::window::WindowType;
 use nstk::{DeTheme, DirWatcher};
 
-use lua::LuaWidgetEngine;
+use wm::wm_api::WmHost;
 use wm::WindowManager;
 use x11::X11Wm;
 
@@ -78,9 +77,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let workarea = wm_x11.compute_workarea();
-    let lua_engine = LuaWidgetEngine::new(workarea, (wm_x11.screen_w, wm_x11.screen_h))?;
+    let host = WmHost::new(workarea, (wm_x11.screen_w, wm_x11.screen_h))?;
 
-    let mut manager = WindowManager::new(wm_x11, Rc::clone(&tk_x11), theme, lua_engine);
+    let mut manager = WindowManager::new(wm_x11, Rc::clone(&tk_x11), theme, host);
     manager.flush_lua_commands();
     manager.manage_existing_windows();
 

@@ -3,7 +3,7 @@
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::Window;
 
-use crate::lua::WmCommand;
+use crate::wm::wm_api::WmCommand;
 
 use super::WindowManager;
 
@@ -22,13 +22,85 @@ impl WindowManager {
         }
     }
 
+    pub fn apply_saved_rule_to_client(&mut self, id: Window) {
+        let Some((app_key, class, cur_rect)) = self
+            .clients
+            .get(&id)
+            .map(|mc| (mc.app_key.clone(), mc.class.clone(), mc.rect))
+        else {
+            return;
+        };
+
+        let Some(rule) = self.store.find_rule(&app_key, &class).cloned() else {
+            return;
+        };
+
+        self.set_borderless(id, rule.borderless);
+        self.set_fullscreen(id, rule.fullscreen);
+
+        if !rule.fullscreen {
+            if rule.maximized {
+                self.set_maximized(id, true);
+            } else {
+                self.set_maximized(id, false);
+                let mut target = cur_rect;
+                if rule.remember_geometry || rule.lock_size {
+                    if let (Some(sw), Some(sh)) = (rule.w, rule.h) {
+                        if sw >= 100 && sh >= 80 {
+                            target.w = sw;
+                            target.h = sh;
+                        }
+                    }
+                }
+                if rule.remember_geometry || rule.lock_position {
+                    if let (Some(sx), Some(sy)) = (rule.x, rule.y) {
+                        target.x = sx;
+                        target.y = sy;
+                    }
+                }
+                target = self.clamp_rect_to_rules(id, target);
+                target.w = target.w.min(self.workarea.w);
+                target.h = target.h.min(self.workarea.h);
+                target.x = target.x.clamp(
+                    self.workarea.x,
+                    (self.workarea.x + self.workarea.w - target.w).max(self.workarea.x),
+                );
+                target.y = target.y.clamp(
+                    self.workarea.y,
+                    (self.workarea.y + self.workarea.h - target.h).max(self.workarea.y),
+                );
+                self.apply_client_geometry_force(id, target);
+            }
+        }
+
+        if rule.above {
+            self.apply_runtime_above(id, true);
+        } else if rule.below {
+            self.apply_runtime_below(id, true);
+        } else {
+            self.apply_runtime_above(id, false);
+            self.apply_runtime_below(id, false);
+        }
+
+        self.apply_runtime_skip_taskbar(id, rule.skip_taskbar);
+        self.sync_lua_state();
+        if let Some(mc) = self.clients.get_mut(&id) {
+            mc.rebuild_decorations(
+                &self.wm,
+                &self.lua_engine,
+                &self.theme,
+                &mut self.scratch_buf,
+            );
+        }
+    }
+
     pub fn set_rule_bool(&mut self, id: Window, key: &str, val: bool) {
         let Some(mc) = self.clients.get(&id) else {
             return;
         };
         let app_key = mc.app_key.clone();
-        if !app_key.is_empty() && !app_key.starts_with("id:") && key != "skip_taskbar" {
-            let entry = self.store.rules.entry(app_key).or_default();
+        if !app_key.is_empty() && !app_key.starts_with("id:") {
+            let entry = self.store.entry_mut(&app_key);
             match key {
                 "remember_geometry" => entry.remember_geometry = val,
                 "lock_position" => entry.lock_position = val,
@@ -48,12 +120,13 @@ impl WindowManager {
                         entry.above = false;
                     }
                 }
+                "skip_taskbar" => entry.skip_taskbar = val,
                 "no_focus_on_open" => entry.no_focus_on_open = val,
                 "focus_stealing_prevention" => entry.focus_stealing_prevention = val,
                 "focus_follows_mouse" => entry.focus_follows_mouse = val,
                 _ => {}
             }
-            let _ = self.store.save();
+            let _ = self.store.save_key(&app_key);
         }
         match key {
             "maximized" => self.set_maximized(id, val),
@@ -75,7 +148,7 @@ impl WindowManager {
         let app_key = mc.app_key.clone();
         let mut cur_rect = mc.rect;
         if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.rules.entry(app_key).or_default();
+            let entry = self.store.entry_mut(&app_key);
             match key {
                 "x" => {
                     entry.x = val;
@@ -107,7 +180,7 @@ impl WindowManager {
                 "max_h" => entry.max_h = val,
                 _ => {}
             }
-            let _ = self.store.save();
+            let _ = self.store.save_key(&app_key);
         }
         if matches!(key, "x" | "y" | "w" | "h" | "min_w" | "min_h" | "max_w" | "max_h") {
             let clamped = self.clamp_rect_to_rules(id, cur_rect);
@@ -117,13 +190,15 @@ impl WindowManager {
     }
 
     pub fn reset_rule(&mut self, id: Window) {
-        let Some(mc) = self.clients.get(&id) else {
+        let Some((app_key, class)) = self
+            .clients
+            .get(&id)
+            .map(|mc| (mc.app_key.clone(), mc.class.clone()))
+        else {
             return;
         };
-        let app_key = mc.app_key.clone();
         if !app_key.is_empty() {
-            self.store.rules.remove(&app_key);
-            let _ = self.store.save();
+            self.store.remove_rule(&app_key, &class);
         }
         if self.clients.get(&id).map(|c| c.above).unwrap_or(false) {
             self.set_above(id, false);
@@ -157,8 +232,7 @@ impl WindowManager {
     pub fn flush_lua_commands(&mut self) {
         loop {
             if let Some(key) = self.popup_fired_key.borrow_mut().take() {
-                self.lua_engine.invoke_registry_fn(&key);
-                let _ = self.lua_engine.lua.remove_registry_value(key);
+                self.lua_engine.invoke_registry_fn(key);
             }
 
             let cmds = self.lua_engine.drain_commands();
@@ -190,13 +264,13 @@ impl WindowManager {
                             let nr = mc.normal_rect;
                             let max = mc.maximized;
                             if !app_key.is_empty() && !app_key.starts_with("id:") {
-                                let entry = self.store.rules.entry(app_key).or_default();
+                                let entry = self.store.entry_mut(&app_key);
                                 entry.x = Some(nr.x);
                                 entry.y = Some(nr.y);
                                 entry.w = Some(nr.w);
                                 entry.h = Some(nr.h);
                                 entry.maximized = max;
-                                let _ = self.store.save();
+                                let _ = self.store.save_key(&app_key);
                             }
                             self.sync_lua_state();
                         }

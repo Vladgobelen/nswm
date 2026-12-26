@@ -30,24 +30,16 @@ impl WindowManager {
             .ok()
             .and_then(|c| c.reply().ok())?;
 
-        let pid = self.wm.prop_u32(client, self.wm.atoms.net_wm_pid);
-        let (resolved_exe, _) = match pid {
-            Some(p) => nstk::resolve_exe(p),
-            None => (String::new(), nstk::BinaryKind::Unknown),
-        };
         let (_inst, class) = self.wm.prop_wm_class(client);
         let bridge_key = self.wm.prop_string(client, self.wm.atoms.nsde_app_key);
 
         let app_key = match bridge_key {
             Some(k) if !k.is_empty() => k,
-            _ if !resolved_exe.is_empty() => resolved_exe.clone(),
             _ if !class.is_empty() => format!("class:{class}"),
             _ => format!("id:{client}"),
         };
 
-        let exe_path = if !resolved_exe.is_empty() {
-            resolved_exe
-        } else if app_key.starts_with('/') {
+        let exe_path = if app_key.starts_with('/') {
             app_key.clone()
         } else {
             String::new()
@@ -70,7 +62,7 @@ impl WindowManager {
             || types.contains(&self.wm.atoms.net_wm_window_type_utility);
 
         let states = self.wm.prop_atoms(client, self.wm.atoms.net_wm_state);
-        let saved = self.store.get(&app_key).cloned();
+        let saved = self.store.find_rule(&app_key, &class).cloned();
 
         let start_fs = states.contains(&self.wm.atoms.net_wm_state_fullscreen)
             || saved.as_ref().map(|r| r.fullscreen).unwrap_or(false);
@@ -80,7 +72,8 @@ impl WindowManager {
         let start_borderless = saved.as_ref().map(|r| r.borderless).unwrap_or(false);
         let start_above = saved.as_ref().map(|r| r.above).unwrap_or(false);
         let start_below = !start_above && saved.as_ref().map(|r| r.below).unwrap_or(false);
-        let start_skip_taskbar = states.contains(&self.wm.atoms.net_wm_state_skip_taskbar);
+        let start_skip_taskbar = states.contains(&self.wm.atoms.net_wm_state_skip_taskbar)
+            || saved.as_ref().map(|r| r.skip_taskbar).unwrap_or(false);
         let no_focus_on_open = saved.as_ref().map(|r| r.no_focus_on_open).unwrap_or(false);
 
         let mut fw = (geom.width as i32).max(200);

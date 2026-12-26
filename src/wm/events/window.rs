@@ -8,7 +8,7 @@ use x11rb::protocol::xproto::{
     UnmapNotifyEvent,
 };
 
-use crate::lua::Padding;
+use crate::wm::wm_api::Padding;
 use crate::wm::WindowManager;
 
 impl WindowManager {
@@ -41,7 +41,7 @@ impl WindowManager {
             } else {
                 mc.padding
             };
-            let rule_opt = self.store.get(&mc.app_key);
+            let rule_opt = self.store.find_rule(&mc.app_key, &mc.class);
             let lock_pos = rule_opt
                 .map(|r| r.lock_position || (r.remember_geometry && r.x.is_some() && r.y.is_some()))
                 .unwrap_or(false);
@@ -180,16 +180,25 @@ impl WindowManager {
                         }
                     }
                     if changed {
-                        self.sync_lua_state();
-                        if let Some(mc) = self.clients.get_mut(&e.window) {
-                            mc.rebuild_decorations(
-                                &self.wm,
-                                &self.lua_engine,
-                                &self.theme,
-                                &mut self.scratch_buf,
-                            );
-                        }
+                        self.apply_saved_rule_to_client(e.window);
                     }
+                }
+            }
+        } else if self.clients.contains_key(&e.window) && e.atom == self.wm.atoms.wm_class {
+            let (_inst, new_class) = self.wm.prop_wm_class(e.window);
+            if !new_class.is_empty() {
+                let mut changed = false;
+                if let Some(mc) = self.clients.get_mut(&e.window) {
+                    if mc.class != new_class {
+                        mc.class = new_class.clone();
+                        if mc.app_key.starts_with("id:") || mc.app_key.starts_with("class:") {
+                            mc.app_key = format!("class:{new_class}");
+                        }
+                        changed = true;
+                    }
+                }
+                if changed {
+                    self.apply_saved_rule_to_client(e.window);
                 }
             }
         } else if self.clients.contains_key(&e.window)

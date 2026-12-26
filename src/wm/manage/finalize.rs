@@ -5,7 +5,7 @@ use nstk::field::Field;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::Window;
 
-use crate::lua::Padding;
+use crate::wm::wm_api::Padding;
 use crate::wm::{ManagedClient, WindowManager};
 use crate::x11::frame::FrameSurface;
 
@@ -78,7 +78,7 @@ impl WindowManager {
         }
 
         if !spec.start_borderless {
-            for idx in 0..self.lua_engine.widgets.len() {
+            for idx in 0..self.lua_engine.widget_count() {
                 if let Some(snap) = self.clients.get(&client).map(|c| c.snapshot()) {
                     self.lua_engine.on_window_open_single(idx, &snap);
                     self.flush_lua_commands();

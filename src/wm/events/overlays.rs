@@ -29,7 +29,7 @@ impl WindowManager {
                         let _ = conn.flush();
                     }
                     self.flush_lua_commands();
-                    let _ = self.lua_engine.lua.gc_step();
+                    self.lua_engine.gc_step();
                     return true;
                 }
             }
@@ -55,7 +55,7 @@ impl WindowManager {
                 self.flush_lua_commands();
                 if closed {
                     self.clear_popup_keys();
-                    let _ = self.lua_engine.lua.gc_step();
+                    self.lua_engine.gc_step();
                 }
                 return true;
             }
@@ -130,7 +130,7 @@ impl WindowManager {
                         dlg.close();
                     }
                 }
-                let _ = self.lua_engine.lua.gc_step();
+                self.lua_engine.gc_step();
             }
 
             if let Some(k) = matched_key {
@@ -154,7 +154,7 @@ impl WindowManager {
                         }
                         dlg.close();
                     }
-                    let _ = self.lua_engine.lua.gc_step();
+                    self.lua_engine.gc_step();
                 }
                 self.flush_lua_commands();
                 return true;

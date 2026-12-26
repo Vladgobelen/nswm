@@ -8,6 +8,7 @@ pub mod grab;
 pub mod manage;
 pub mod overlays;
 pub mod state;
+pub mod wm_api;
 
 pub use client::ManagedClient;
 
@@ -16,21 +17,21 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
-use mlua::RegistryKey;
 use nstk::buffer::PixelBuffer;
 use nstk::field::Theme;
 use nstk::geometry::Rect;
+use nstk::lua::ScriptValueKey;
 use nstk::popup_menu::PopupMenu;
 use nstk::popup_window::PopupWindow;
 use nstk::x11::X11Backend;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 
-use crate::lua::{LuaWidgetEngine, RuleSnapshot, WinSnapshot};
 use crate::store::WindowStore;
 use crate::x11::X11Wm;
 
 use drag_op::WindowDragOp;
+use wm_api::{RuleSnapshot, WinSnapshot, WmHost};
 
 pub struct WindowManager {
     pub wm: X11Wm,
@@ -38,7 +39,7 @@ pub struct WindowManager {
     pub theme: Theme,
     pub scratch_buf: PixelBuffer,
     pub store: WindowStore,
-    pub lua_engine: LuaWidgetEngine,
+    pub lua_engine: WmHost,
     pub clients: HashMap<Window, ManagedClient>,
     pub frame_to_client: HashMap<Window, Window>,
     pub order: Vec<Window>,
@@ -50,8 +51,8 @@ pub struct WindowManager {
     pub drag_op: Option<WindowDragOp>,
     pub workarea: Rect,
     pub active_popup: Option<PopupMenu>,
-    pub popup_fired_key: Rc<RefCell<Option<RegistryKey>>>,
-    pub popup_keys: Vec<RegistryKey>,
+    pub popup_fired_key: Rc<RefCell<Option<ScriptValueKey>>>,
+    pub popup_keys: Vec<ScriptValueKey>,
     pub dialogs: HashMap<String, PopupWindow>,
 }
 
@@ -60,7 +61,7 @@ impl WindowManager {
         wm: X11Wm,
         x11_tk: Rc<X11Backend>,
         theme: Theme,
-        lua_engine: LuaWidgetEngine,
+        lua_engine: WmHost,
     ) -> Self {
         let store = WindowStore::load_default();
         let workarea = wm.compute_workarea();
@@ -107,7 +108,7 @@ impl WindowManager {
             .collect();
         let mut rules = HashMap::new();
         for (&id, mc) in &self.clients {
-            if let Some(r) = self.store.get(&mc.app_key) {
+            if let Some(r) = self.store.find_rule(&mc.app_key, &mc.class) {
                 rules.insert(
                     id,
                     RuleSnapshot {
