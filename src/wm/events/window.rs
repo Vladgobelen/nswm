@@ -164,6 +164,34 @@ impl WindowManager {
                 }
                 self.raise_docks();
             }
+        } else if self.clients.contains_key(&e.window) && e.atom == self.wm.atoms.nsde_app_key {
+            if let Some(new_key) = self.wm.prop_string(e.window, self.wm.atoms.nsde_app_key) {
+                if !new_key.is_empty() {
+                    let mut changed = false;
+                    if let Some(mc) = self.clients.get_mut(&e.window) {
+                        if mc.app_key != new_key {
+                            mc.app_key = new_key.clone();
+                            mc.exe_path = if new_key.starts_with('/') {
+                                new_key
+                            } else {
+                                String::new()
+                            };
+                            changed = true;
+                        }
+                    }
+                    if changed {
+                        self.sync_lua_state();
+                        if let Some(mc) = self.clients.get_mut(&e.window) {
+                            mc.rebuild_decorations(
+                                &self.wm,
+                                &self.lua_engine,
+                                &self.theme,
+                                &mut self.scratch_buf,
+                            );
+                        }
+                    }
+                }
+            }
         } else if self.clients.contains_key(&e.window)
             && (e.atom == self.wm.atoms.net_wm_name || e.atom == self.wm.atoms.wm_name)
         {

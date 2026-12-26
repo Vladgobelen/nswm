@@ -1,4 +1,4 @@
-//! Обработка EWMH/ICCCM `ClientMessage` от клиентов и панели (с поддержкой защиты от перехвата фокуса).
+//! Обработка EWMH/ICCCM `ClientMessage` от клиентов и панели (без перезаписи правил в `windows.json`).
 
 use x11rb::protocol::xproto::ClientMessageEvent;
 
@@ -34,79 +34,59 @@ impl WindowManager {
             let action = data[0];
             let prop1 = data[1];
             let prop2 = data[2];
-            let has_fs = prop1 == self.wm.atoms.net_wm_state_fullscreen
-                || prop2 == self.wm.atoms.net_wm_state_fullscreen;
-            let has_max = prop1 == self.wm.atoms.net_wm_state_maximized_vert
-                || prop1 == self.wm.atoms.net_wm_state_maximized_horz
-                || prop2 == self.wm.atoms.net_wm_state_maximized_vert
-                || prop2 == self.wm.atoms.net_wm_state_maximized_horz;
-            let has_above = prop1 == self.wm.atoms.net_wm_state_above
-                || prop2 == self.wm.atoms.net_wm_state_above;
-            let has_below = prop1 == self.wm.atoms.net_wm_state_below
-                || prop2 == self.wm.atoms.net_wm_state_below;
-            let has_skip = prop1 == self.wm.atoms.net_wm_state_skip_taskbar
-                || prop2 == self.wm.atoms.net_wm_state_skip_taskbar;
 
-            if has_fs {
+            let match_atom = |atom: u32| prop1 == atom || prop2 == atom;
+            let resolve_next = |cur: bool| match action {
+                0 => false,
+                1 => true,
+                _ => !cur,
+            };
+
+            if match_atom(self.wm.atoms.net_wm_state_fullscreen) {
                 let cur = self
                     .clients
                     .get(&e.window)
                     .map(|c| c.fullscreen)
                     .unwrap_or(false);
-                let next = match action {
-                    0 => false,
-                    1 => true,
-                    _ => !cur,
-                };
-                self.set_fullscreen(e.window, next);
-            } else if has_max {
+                self.set_fullscreen(e.window, resolve_next(cur));
+            }
+
+            if match_atom(self.wm.atoms.net_wm_state_maximized_vert)
+                || match_atom(self.wm.atoms.net_wm_state_maximized_horz)
+            {
                 let cur = self
                     .clients
                     .get(&e.window)
                     .map(|c| c.maximized)
                     .unwrap_or(false);
-                let next = match action {
-                    0 => false,
-                    1 => true,
-                    _ => !cur,
-                };
-                self.set_maximized(e.window, next);
-            } else if has_above {
+                self.set_maximized(e.window, resolve_next(cur));
+            }
+
+            if match_atom(self.wm.atoms.net_wm_state_above) {
                 let cur = self
                     .clients
                     .get(&e.window)
                     .map(|c| c.above)
                     .unwrap_or(false);
-                let next = match action {
-                    0 => false,
-                    1 => true,
-                    _ => !cur,
-                };
-                self.set_above(e.window, next);
-            } else if has_below {
+                self.apply_runtime_above(e.window, resolve_next(cur));
+            }
+
+            if match_atom(self.wm.atoms.net_wm_state_below) {
                 let cur = self
                     .clients
                     .get(&e.window)
                     .map(|c| c.below)
                     .unwrap_or(false);
-                let next = match action {
-                    0 => false,
-                    1 => true,
-                    _ => !cur,
-                };
-                self.set_below(e.window, next);
-            } else if has_skip {
+                self.apply_runtime_below(e.window, resolve_next(cur));
+            }
+
+            if match_atom(self.wm.atoms.net_wm_state_skip_taskbar) {
                 let cur = self
                     .clients
                     .get(&e.window)
                     .map(|c| c.skip_taskbar)
                     .unwrap_or(false);
-                let next = match action {
-                    0 => false,
-                    1 => true,
-                    _ => !cur,
-                };
-                self.set_skip_taskbar(e.window, next);
+                self.apply_runtime_skip_taskbar(e.window, resolve_next(cur));
             }
         }
     }

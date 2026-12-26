@@ -27,7 +27,7 @@ impl WindowManager {
             return;
         };
         let app_key = mc.app_key.clone();
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
+        if !app_key.is_empty() && !app_key.starts_with("id:") && key != "skip_taskbar" {
             let entry = self.store.rules.entry(app_key).or_default();
             match key {
                 "remember_geometry" => entry.remember_geometry = val,
@@ -48,7 +48,6 @@ impl WindowManager {
                         entry.above = false;
                     }
                 }
-                "skip_taskbar" => entry.skip_taskbar = val,
                 "no_focus_on_open" => entry.no_focus_on_open = val,
                 "focus_stealing_prevention" => entry.focus_stealing_prevention = val,
                 "focus_follows_mouse" => entry.focus_follows_mouse = val,

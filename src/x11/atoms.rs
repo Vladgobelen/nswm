@@ -43,6 +43,7 @@ pub struct Atoms {
     pub wm_name: u32,
     pub wm_class: u32,
     pub utf8_string: u32,
+    pub nsde_app_key: u32,
 }
 
 impl Atoms {
@@ -90,6 +91,7 @@ impl Atoms {
             wm_name: intern(b"WM_NAME")?,
             wm_class: intern(b"WM_CLASS")?,
             utf8_string: intern(b"UTF8_STRING")?,
+            nsde_app_key: intern(b"_NSDE_APP_KEY")?,
         })
     }
 }

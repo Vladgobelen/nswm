@@ -89,7 +89,7 @@ impl WindowManager {
         self.set_above(client, !cur);
     }
 
-    pub fn set_above(&mut self, client: Window, above: bool) {
+    pub fn apply_runtime_above(&mut self, client: Window, above: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
@@ -100,22 +100,12 @@ impl WindowManager {
         if above {
             mc.below = false;
         }
-        let app_key = mc.app_key.clone();
         let hidden = mc.hidden;
         let maximized = mc.maximized;
         let fullscreen = mc.fullscreen;
         let below = mc.below;
         let skip = mc.skip_taskbar;
         let focused = self.active == Some(client);
-
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.rules.entry(app_key).or_default();
-            entry.above = above;
-            if above {
-                entry.below = false;
-            }
-            let _ = self.store.save();
-        }
 
         self.restack_all();
         let _ = self.wm.conn().flush();
@@ -125,7 +115,22 @@ impl WindowManager {
         self.sync_lua_state();
     }
 
-    pub fn set_below(&mut self, client: Window, below: bool) {
+    pub fn set_above(&mut self, client: Window, above: bool) {
+        if let Some(mc) = self.clients.get(&client) {
+            let app_key = mc.app_key.clone();
+            if !app_key.is_empty() && !app_key.starts_with("id:") {
+                let entry = self.store.rules.entry(app_key).or_default();
+                entry.above = above;
+                if above {
+                    entry.below = false;
+                }
+                let _ = self.store.save();
+            }
+        }
+        self.apply_runtime_above(client, above);
+    }
+
+    pub fn apply_runtime_below(&mut self, client: Window, below: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
@@ -136,22 +141,12 @@ impl WindowManager {
         if below {
             mc.above = false;
         }
-        let app_key = mc.app_key.clone();
         let hidden = mc.hidden;
         let maximized = mc.maximized;
         let fullscreen = mc.fullscreen;
         let above = mc.above;
         let skip = mc.skip_taskbar;
         let focused = self.active == Some(client);
-
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.rules.entry(app_key).or_default();
-            entry.below = below;
-            if below {
-                entry.above = false;
-            }
-            let _ = self.store.save();
-        }
 
         self.restack_all();
         let _ = self.wm.conn().flush();
@@ -161,7 +156,22 @@ impl WindowManager {
         self.sync_lua_state();
     }
 
-    pub fn set_skip_taskbar(&mut self, client: Window, skip: bool) {
+    pub fn set_below(&mut self, client: Window, below: bool) {
+        if let Some(mc) = self.clients.get(&client) {
+            let app_key = mc.app_key.clone();
+            if !app_key.is_empty() && !app_key.starts_with("id:") {
+                let entry = self.store.rules.entry(app_key).or_default();
+                entry.below = below;
+                if below {
+                    entry.above = false;
+                }
+                let _ = self.store.save();
+            }
+        }
+        self.apply_runtime_below(client, below);
+    }
+
+    pub fn apply_runtime_skip_taskbar(&mut self, client: Window, skip: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
@@ -169,7 +179,6 @@ impl WindowManager {
             return;
         }
         mc.skip_taskbar = skip;
-        let app_key = mc.app_key.clone();
         let hidden = mc.hidden;
         let maximized = mc.maximized;
         let fullscreen = mc.fullscreen;
@@ -177,16 +186,14 @@ impl WindowManager {
         let below = mc.below;
         let focused = self.active == Some(client);
 
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.rules.entry(app_key).or_default();
-            entry.skip_taskbar = skip;
-            let _ = self.store.save();
-        }
-
         self.wm.update_client_net_state(
             client, focused, hidden, maximized, fullscreen, above, below, skip,
         );
         self.sync_lua_state();
+    }
+
+    pub fn set_skip_taskbar(&mut self, client: Window, skip: bool) {
+        self.apply_runtime_skip_taskbar(client, skip);
     }
 
     pub fn set_borderless(&mut self, client: Window, borderless: bool) {
