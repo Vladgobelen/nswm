@@ -41,7 +41,12 @@ impl WindowManager {
             } else {
                 mc.padding
             };
-            let rule_opt = self.store.find_rule(&mc.app_key, &mc.class);
+            let is_dialog = self.is_dialog_window(e.window);
+            let rule_opt = if is_dialog {
+                None
+            } else {
+                self.store.find_rule(&mc.app_key, &mc.class)
+            };
             let lock_pos = rule_opt
                 .map(|r| r.lock_position || (r.remember_geometry && r.x.is_some() && r.y.is_some()))
                 .unwrap_or(false);
@@ -67,7 +72,9 @@ impl WindowManager {
                 }
             }
 
-            r = self.clamp_rect_to_rules(e.window, r);
+            if !is_dialog {
+                r = self.clamp_rect_to_rules(e.window, r);
+            }
             r.w = r.w.min(self.workarea.w);
             r.h = r.h.min(self.workarea.h);
             r.x = r.x.clamp(
@@ -79,7 +86,7 @@ impl WindowManager {
                 (self.workarea.y + self.workarea.h - r.h).max(self.workarea.y),
             );
 
-            if !mc.maximized && !mc.fullscreen && !self.pointer_grabbed {
+            if !mc.maximized && !mc.fullscreen && !self.pointer_grabbed && (!lock_pos || !lock_size) {
                 self.apply_client_geometry(e.window, r);
             }
 

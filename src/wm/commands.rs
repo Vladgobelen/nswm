@@ -23,6 +23,9 @@ impl WindowManager {
     }
 
     pub fn apply_saved_rule_to_client(&mut self, id: Window) {
+        if self.is_dialog_window(id) {
+            return;
+        }
         let Some((app_key, class, cur_rect)) = self
             .clients
             .get(&id)

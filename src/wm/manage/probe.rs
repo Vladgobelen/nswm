@@ -22,6 +22,16 @@ pub(super) struct ClientSpec {
 }
 
 fn resolve_exe_by_pid(pid: u32) -> Option<String> {
+    if let Ok(env_bytes) = std::fs::read(format!("/proc/{pid}/environ")) {
+        for entry in env_bytes.split(|&b| b == 0) {
+            if let Some(val) = entry.strip_prefix(b"APPIMAGE=") {
+                let s = String::from_utf8_lossy(val).trim().to_string();
+                if !s.is_empty() {
+                    return Some(s);
+                }
+            }
+        }
+    }
     let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
     let path_str = link.to_string_lossy().to_string();
     if path_str.is_empty() {
@@ -39,6 +49,17 @@ fn resolve_exe_by_pid(pid: u32) -> Option<String> {
 }
 
 impl WindowManager {
+    pub fn is_dialog_window(&self, client: Window) -> bool {
+        let types = self.wm.prop_atoms(client, self.wm.atoms.net_wm_window_type);
+        if types.contains(&self.wm.atoms.net_wm_window_type_dialog) {
+            return true;
+        }
+        if types.contains(&self.wm.atoms.net_wm_window_type_normal) {
+            return false;
+        }
+        types.contains(&self.wm.atoms.net_wm_window_type_utility)
+    }
+
     pub(super) fn probe_client(&self, client: Window, _is_existing: bool) -> Option<ClientSpec> {
         let geom = self
             .wm
@@ -81,12 +102,13 @@ impl WindowManager {
                 }
             });
 
-        let types = self.wm.prop_atoms(client, self.wm.atoms.net_wm_window_type);
-        let is_dialog = types.contains(&self.wm.atoms.net_wm_window_type_dialog)
-            || types.contains(&self.wm.atoms.net_wm_window_type_utility);
-
+        let is_dialog = self.is_dialog_window(client);
         let states = self.wm.prop_atoms(client, self.wm.atoms.net_wm_state);
-        let saved = self.store.find_rule(&app_key, &class).cloned();
+        let saved = if is_dialog {
+            None
+        } else {
+            self.store.find_rule(&app_key, &class).cloned()
+        };
 
         let start_fs = states.contains(&self.wm.atoms.net_wm_state_fullscreen)
             || saved.as_ref().map(|r| r.fullscreen).unwrap_or(false);
@@ -100,8 +122,8 @@ impl WindowManager {
             || saved.as_ref().map(|r| r.skip_taskbar).unwrap_or(false);
         let no_focus_on_open = saved.as_ref().map(|r| r.no_focus_on_open).unwrap_or(false);
 
-        let mut fw = (geom.width as i32).max(200);
-        let mut fh = (geom.height as i32).max(120);
+        let mut fw = (geom.width as i32).max(160);
+        let mut fh = (geom.height as i32).max(90);
         let mut has_saved_size = false;
 
         if let Some(ref r) = saved {
@@ -130,9 +152,11 @@ impl WindowManager {
 
         let expand_by_padding = !start_borderless && !has_saved_size;
 
+        let mut has_saved_pos = false;
         let (mut fx, mut fy) = if let Some(ref r) = saved {
             if r.remember_geometry || r.lock_position {
                 if let (Some(sx), Some(sy)) = (r.x, r.y) {
+                    has_saved_pos = true;
                     (sx, sy)
                 } else if geom.x != 0 || geom.y != 0 {
                     (geom.x as i32, geom.y as i32)
@@ -159,14 +183,19 @@ impl WindowManager {
             )
         };
 
-        fx = fx.clamp(
-            self.workarea.x,
-            (self.workarea.x + self.workarea.w - fw).max(self.workarea.x),
-        );
-        fy = fy.clamp(
-            self.workarea.y,
-            (self.workarea.y + self.workarea.h - fh).max(self.workarea.y),
-        );
+        if !has_saved_pos {
+            fx = fx.clamp(
+                self.workarea.x,
+                (self.workarea.x + self.workarea.w - fw).max(self.workarea.x),
+            );
+            fy = fy.clamp(
+                self.workarea.y,
+                (self.workarea.y + self.workarea.h - fh).max(self.workarea.y),
+            );
+        } else {
+            fx = fx.clamp(0, (self.wm.screen_w - fw).max(0));
+            fy = fy.clamp(0, (self.wm.screen_h - fh).max(0));
+        }
 
         Some(ClientSpec {
             app_key,
