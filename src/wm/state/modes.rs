@@ -119,12 +119,12 @@ impl WindowManager {
         if let Some(mc) = self.clients.get(&client) {
             let app_key = mc.app_key.clone();
             if !app_key.is_empty() && !app_key.starts_with("id:") {
-                let entry = self.store.rules.entry(app_key).or_default();
+                let entry = self.store.entry_mut(&app_key);
                 entry.above = above;
                 if above {
                     entry.below = false;
                 }
-                let _ = self.store.save();
+                let _ = self.store.save_key(&app_key);
             }
         }
         self.apply_runtime_above(client, above);
@@ -160,12 +160,12 @@ impl WindowManager {
         if let Some(mc) = self.clients.get(&client) {
             let app_key = mc.app_key.clone();
             if !app_key.is_empty() && !app_key.starts_with("id:") {
-                let entry = self.store.rules.entry(app_key).or_default();
+                let entry = self.store.entry_mut(&app_key);
                 entry.below = below;
                 if below {
                     entry.above = false;
                 }
-                let _ = self.store.save();
+                let _ = self.store.save_key(&app_key);
             }
         }
         self.apply_runtime_below(client, below);
@@ -206,9 +206,9 @@ impl WindowManager {
         mc.borderless = borderless;
         let app_key = mc.app_key.clone();
         if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.rules.entry(app_key).or_default();
+            let entry = self.store.entry_mut(&app_key);
             entry.borderless = borderless;
-            let _ = self.store.save();
+            let _ = self.store.save_key(&app_key);
         }
         if borderless {
             mc.padding = Padding::ZERO;

@@ -246,14 +246,6 @@ impl WindowStore {
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
         std::fs::write(path, json)
     }
-
-    pub fn save(&self) -> Result<(), std::io::Error> {
-        std::fs::create_dir_all(&self.dir)?;
-        for slug in self.rules.keys() {
-            self.save_slug(slug)?;
-        }
-        Ok(())
-    }
 }
 
 pub fn key_to_slug(app_key: &str) -> String {
