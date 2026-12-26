@@ -4,13 +4,12 @@
 
 ## Основные возможности
 
-* **Управление окнами и EWMH:** полный контроль над жизненным циклом окон, фокусом, сворачиванием, разворачиванием, полноэкранным режимом (`_NET_WM_STATE_FULLSCREEN`), слоями поверх/позади всех окон (`above` / `below`), стандартными состояниями `_NET_WM_STATE` и отступами рабочей области (`_NET_WORKAREA` с учётом `_NET_WORKAREA` / `_NET_WM_STRUT_PARTIAL` панели `nspanel`).
+* **Управление окнами и EWMH:** полный контроль над жизненным циклом окон, фокусом, сворачиванием, разворачиванием, полноэкранным режимом (`_NET_WM_STATE_FULLSCREEN`), слоями поверх/позади всех окон (`above` / `below`), стандартными состояниями `_NET_WM_STATE` и отступами рабочей области (`_NET_WORKAREA` с учётом `_NET_WM_STRUT` / `_NET_WM_STRUT_PARTIAL` панели `nspanel`).
 * **Нативное управление геометрией:** плавное перемещение и изменение размера окон с системными X11-курсорами, ограничением минимальных/максимальных габаритов и блокировкой позиции или размера.
-* **Правила окон (`~/.config/nswm/windows.json`):** привязка настроек по идентификатору приложения (`_NSDE_APP_KEY` от `nsbridge` с фолбэком через `nstk`) и сохранение позиции, размеров, ограничений `min`/`max`, состояний (`maximized`, `fullscreen`, `borderless`, `above`, `below`) и политик фокуса (`no_focus_on_open`, `focus_stealing_prevention`, `focus_follows_mouse`).
+* **Правила окон (`~/.config/nswm/rules/<app>.json`):** привязка настроек по идентификатору приложения (`_NSDE_APP_KEY` от `nsbridge` с фолбэком по `WM_CLASS`) и сохранение позиции, размеров, ограничений `min`/`max`, состояний (`maximized`, `fullscreen`, `borderless`, `above`, `below`, `skip_taskbar`) и политик фокуса (`no_focus_on_open`, `focus_stealing_prevention`, `focus_follows_mouse`).
 * **Декорации, хоткеи и UI на Lua:** рамки окон, заголовки, контекстные меню, диалоги настроек и глобальные горячие клавиши реализованы в виде изолированных Lua-виджетов (`~/.config/nswm/widgets`) поверх единого движка `nstk` с живым подхватом темы NSDE / KDE (`inotify`).
 
 ## Сборка и запуск
 
-```bash
-cargo build --release
-DISPLAY=:0 ./target/release/nswm
+    cargo build --release
+    DISPLAY=:0 ./target/release/nswm
