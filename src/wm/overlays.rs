@@ -122,7 +122,8 @@ impl WindowManager {
             }
         };
 
-        dlg.set_grab_keyboard(true);
+        let wm_owns_kbd = self.keyboard_grabbed;
+        dlg.set_grab_keyboard(!wm_owns_kbd);
 
         let Some((sx, sy, dw, dh)) = self
             .lua_engine
@@ -130,6 +131,10 @@ impl WindowManager {
         else {
             return;
         };
+
+        if wm_owns_kbd {
+            dlg.set_grab_keyboard(false);
+        }
 
         let center_x = self.workarea.x + (self.workarea.w - dw).max(0) / 2;
         let center_y = self.workarea.y + (self.workarea.h - dh).max(0) / 2;

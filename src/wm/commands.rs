@@ -304,10 +304,11 @@ impl WindowManager {
                     }
                     WmCommand::CloseDialog(name) => {
                         if let Some(mut dlg) = self.dialogs.remove(&name) {
-                            if dlg.grabs_keyboard() {
+                            let had_dlg_kbd = dlg.grabs_keyboard();
+                            dlg.close();
+                            if had_dlg_kbd {
                                 self.keyboard_grabbed = false;
                             }
-                            dlg.close();
                         }
                         let _ = self.x11_tk.ungrab_pointer();
                     }

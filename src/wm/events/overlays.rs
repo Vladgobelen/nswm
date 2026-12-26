@@ -62,6 +62,12 @@ impl WindowManager {
         }
 
         if !self.dialogs.is_empty() {
+            if self.keyboard_grabbed
+                && matches!(ev, Event::KeyPress(_) | Event::KeyRelease(_))
+            {
+                return false;
+            }
+
             let mut matched_key = None;
             let mut outside_close_keys = Vec::new();
             match ev {
