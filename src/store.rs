@@ -1,4 +1,5 @@
 //! Сохранение и загрузка расширенных правил окон в отдельные файлы (`~/.config/nswm/rules/<app>.json`).
+//! Файлы создаются и изменяются исключительно вручную пользователем.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -98,29 +99,6 @@ impl WindowStore {
             rules: HashMap::new(),
         };
 
-        let legacy_path = legacy_config_path();
-        if legacy_path.is_file() {
-            if let Ok(data) = std::fs::read_to_string(&legacy_path) {
-                if let Ok(legacy_map) = serde_json::from_str::<HashMap<String, SavedWindowRule>>(&data)
-                {
-                    let mut paths_first: Vec<(String, SavedWindowRule)> =
-                        legacy_map.into_iter().collect();
-                    paths_first.sort_by_key(|(k, _)| if k.starts_with('/') { 0 } else { 1 });
-
-                    for (k, mut rule) in paths_first {
-                        rule.app_key = k.clone();
-                        let slug = key_to_slug(&k);
-                        if !store.rules.contains_key(&slug) {
-                            store.rules.insert(slug.clone(), rule);
-                            let _ = store.save_slug(&slug);
-                        }
-                    }
-                    let backup = legacy_path.with_extension("json.bak");
-                    let _ = std::fs::rename(&legacy_path, backup);
-                }
-            }
-        }
-
         if let Ok(entries) = std::fs::read_dir(&store.dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
@@ -144,8 +122,37 @@ impl WindowStore {
         store
     }
 
+    pub fn resolve_existing_slug(&self, app_key: &str, class: &str) -> Option<String> {
+        if !app_key.is_empty() && !app_key.starts_with("id:") {
+            let slug = key_to_slug(app_key);
+            if self.rules.contains_key(&slug) {
+                return Some(slug);
+            }
+        }
+        if !class.is_empty() {
+            let cls_slug = key_to_slug(&format!("class:{class}"));
+            if self.rules.contains_key(&cls_slug) {
+                return Some(cls_slug);
+            }
+        }
+        None
+    }
+
+    pub fn canonical_slug(&self, app_key: &str, class: &str) -> Option<String> {
+        if let Some(existing) = self.resolve_existing_slug(app_key, class) {
+            return Some(existing);
+        }
+        if !app_key.is_empty() && !app_key.starts_with("id:") {
+            return Some(key_to_slug(app_key));
+        }
+        if !class.is_empty() {
+            return Some(key_to_slug(&format!("class:{class}")));
+        }
+        None
+    }
+
     pub fn get(&self, app_key: &str) -> Option<&SavedWindowRule> {
-        if app_key.is_empty() {
+        if app_key.is_empty() || app_key.starts_with("id:") {
             return None;
         }
         let slug = key_to_slug(app_key);
@@ -153,31 +160,22 @@ impl WindowStore {
     }
 
     pub fn find_rule(&self, app_key: &str, class: &str) -> Option<&SavedWindowRule> {
-        if !app_key.is_empty() {
-            let slug = key_to_slug(app_key);
-            if let Some(r) = self.rules.get(&slug) {
-                return Some(r);
-            }
-            if let Some(r) = self.rules.get(app_key) {
-                return Some(r);
-            }
-        }
-        if !class.is_empty() {
-            let cls_slug = key_to_slug(&format!("class:{class}"));
-            if let Some(r) = self.rules.get(&cls_slug) {
-                return Some(r);
-            }
-        }
-        None
+        let slug = self.resolve_existing_slug(app_key, class)?;
+        self.rules.get(&slug)
     }
 
-    pub fn entry_mut(&mut self, app_key: &str) -> &mut SavedWindowRule {
-        let slug = key_to_slug(app_key);
-        let entry = self.rules.entry(slug).or_default();
+    /// Используется ТОЛЬКО при ручном редактировании правила пользователем.
+    pub fn entry_mut_for(&mut self, app_key: &str, class: &str) -> Option<(&mut SavedWindowRule, String)> {
+        let slug = self.canonical_slug(app_key, class)?;
+        let entry = self.rules.entry(slug.clone()).or_default();
         if entry.app_key.is_empty() || app_key.starts_with('/') {
-            entry.app_key = app_key.to_string();
+            entry.app_key = if !app_key.is_empty() && !app_key.starts_with("id:") {
+                app_key.to_string()
+            } else {
+                format!("class:{class}")
+            };
         }
-        entry
+        Some((entry, slug))
     }
 
     pub fn remove_rule(&mut self, app_key: &str, class: &str) {
@@ -193,50 +191,7 @@ impl WindowStore {
         }
     }
 
-    pub fn update_geometry(
-        &mut self,
-        app_key: &str,
-        x: i32,
-        y: i32,
-        w: i32,
-        h: i32,
-        maximized: bool,
-    ) {
-        if app_key.is_empty() || app_key.starts_with("id:") {
-            return;
-        }
-        let slug = key_to_slug(app_key);
-        {
-            let entry = self.rules.entry(slug.clone()).or_default();
-            if entry.app_key.is_empty() || app_key.starts_with('/') {
-                entry.app_key = app_key.to_string();
-            }
-            if !entry.remember_geometry {
-                return;
-            }
-            if !maximized {
-                if !entry.lock_position {
-                    entry.x = Some(x);
-                    entry.y = Some(y);
-                }
-                if !entry.lock_size {
-                    entry.w = Some(w);
-                    entry.h = Some(h);
-                }
-            }
-            entry.maximized = maximized;
-        }
-        let _ = self.save_slug(&slug);
-    }
-
-    pub fn save_key(&self, app_key: &str) -> Result<(), std::io::Error> {
-        if app_key.is_empty() || app_key.starts_with("id:") {
-            return Ok(());
-        }
-        self.save_slug(&key_to_slug(app_key))
-    }
-
-    fn save_slug(&self, slug: &str) -> Result<(), std::io::Error> {
+    pub fn save_slug(&self, slug: &str) -> Result<(), std::io::Error> {
         let Some(rule) = self.rules.get(slug) else {
             return Ok(());
         };
@@ -283,8 +238,4 @@ fn base_nswm_dir() -> PathBuf {
 
 fn rules_dir() -> PathBuf {
     base_nswm_dir().join("rules")
-}
-
-fn legacy_config_path() -> PathBuf {
-    base_nswm_dir().join("windows.json")
 }

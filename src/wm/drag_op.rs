@@ -34,7 +34,7 @@ impl WindowManager {
         }
         if self
             .store
-            .get(&mc.app_key)
+            .find_rule(&mc.app_key, &mc.class)
             .map(|r| r.lock_position)
             .unwrap_or(false)
         {
@@ -59,7 +59,7 @@ impl WindowManager {
         }
         if self
             .store
-            .get(&mc.app_key)
+            .find_rule(&mc.app_key, &mc.class)
             .map(|r| r.lock_size)
             .unwrap_or(false)
         {
@@ -109,7 +109,7 @@ impl WindowManager {
         let sr = op.start_rect;
 
         let (min_w, min_h, max_w, max_h, lock_pos) = if let Some(mc) = self.clients.get(&op.client) {
-            if let Some(r) = self.store.get(&mc.app_key) {
+            if let Some(r) = self.store.find_rule(&mc.app_key, &mc.class) {
                 (
                     r.min_w.unwrap_or(160).max(60),
                     r.min_h.unwrap_or(100).max(40),
@@ -176,20 +176,10 @@ impl WindowManager {
     }
 
     pub fn finish_window_drag(&mut self) -> bool {
-        let Some(op) = self.drag_op.take() else {
+        let Some(_op) = self.drag_op.take() else {
             return false;
         };
         self.ungrab_pointer();
-        if let Some(mc) = self.clients.get(&op.client) {
-            self.store.update_geometry(
-                &mc.app_key,
-                mc.normal_rect.x,
-                mc.normal_rect.y,
-                mc.normal_rect.w,
-                mc.normal_rect.h,
-                mc.maximized,
-            );
-        }
         true
     }
 }

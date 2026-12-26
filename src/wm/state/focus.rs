@@ -42,22 +42,20 @@ impl WindowManager {
             }
         }
 
-        let has_fs = self
-            .active
-            .and_then(|id| self.clients.get(&id))
-            .map(|c| c.fullscreen)
-            .unwrap_or(false);
-
-        if has_fs {
-            if let Some(act_id) = self.active {
-                if let Some(mc) = self.clients.get(&act_id) {
+        let mut any_fs = false;
+        for &wid in &self.order {
+            if let Some(mc) = self.clients.get(&wid) {
+                if mc.fullscreen && !mc.hidden {
+                    any_fs = true;
                     let _ = self.wm.conn().configure_window(
                         mc.frame_win,
                         &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE),
                     );
                 }
             }
-        } else {
+        }
+
+        if !any_fs {
             self.raise_docks();
         }
     }

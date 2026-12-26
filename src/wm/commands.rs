@@ -95,12 +95,14 @@ impl WindowManager {
     }
 
     pub fn set_rule_bool(&mut self, id: Window, key: &str, val: bool) {
-        let Some(mc) = self.clients.get(&id) else {
+        let Some((app_key, class)) = self
+            .clients
+            .get(&id)
+            .map(|mc| (mc.app_key.clone(), mc.class.clone()))
+        else {
             return;
         };
-        let app_key = mc.app_key.clone();
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.entry_mut(&app_key);
+        if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
             match key {
                 "remember_geometry" => entry.remember_geometry = val,
                 "lock_position" => entry.lock_position = val,
@@ -126,7 +128,7 @@ impl WindowManager {
                 "focus_follows_mouse" => entry.focus_follows_mouse = val,
                 _ => {}
             }
-            let _ = self.store.save_key(&app_key);
+            let _ = self.store.save_slug(&slug);
         }
         match key {
             "maximized" => self.set_maximized(id, val),
@@ -142,13 +144,14 @@ impl WindowManager {
     }
 
     pub fn set_rule_int(&mut self, id: Window, key: &str, val: Option<i32>) {
-        let Some(mc) = self.clients.get(&id) else {
+        let Some((app_key, class, mut cur_rect)) = self
+            .clients
+            .get(&id)
+            .map(|mc| (mc.app_key.clone(), mc.class.clone(), mc.rect))
+        else {
             return;
         };
-        let app_key = mc.app_key.clone();
-        let mut cur_rect = mc.rect;
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.entry_mut(&app_key);
+        if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
             match key {
                 "x" => {
                     entry.x = val;
@@ -180,7 +183,7 @@ impl WindowManager {
                 "max_h" => entry.max_h = val,
                 _ => {}
             }
-            let _ = self.store.save_key(&app_key);
+            let _ = self.store.save_slug(&slug);
         }
         if matches!(key, "x" | "y" | "w" | "h" | "min_w" | "min_h" | "max_w" | "max_h") {
             let clamped = self.clamp_rect_to_rules(id, cur_rect);
@@ -197,9 +200,7 @@ impl WindowManager {
         else {
             return;
         };
-        if !app_key.is_empty() {
-            self.store.remove_rule(&app_key, &class);
-        }
+        self.store.remove_rule(&app_key, &class);
         if self.clients.get(&id).map(|c| c.above).unwrap_or(false) {
             self.set_above(id, false);
         }
@@ -261,16 +262,16 @@ impl WindowManager {
                     WmCommand::SaveGeometry(id) => {
                         if let Some(mc) = self.clients.get(&id) {
                             let app_key = mc.app_key.clone();
+                            let class = mc.class.clone();
                             let nr = mc.normal_rect;
                             let max = mc.maximized;
-                            if !app_key.is_empty() && !app_key.starts_with("id:") {
-                                let entry = self.store.entry_mut(&app_key);
+                            if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
                                 entry.x = Some(nr.x);
                                 entry.y = Some(nr.y);
                                 entry.w = Some(nr.w);
                                 entry.h = Some(nr.h);
                                 entry.maximized = max;
-                                let _ = self.store.save_key(&app_key);
+                                let _ = self.store.save_slug(&slug);
                             }
                             self.sync_lua_state();
                         }

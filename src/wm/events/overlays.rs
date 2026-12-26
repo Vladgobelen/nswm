@@ -99,7 +99,7 @@ impl WindowManager {
                         }
                     }
                 }
-                Event::KeyPress(_) => {
+                Event::KeyPress(_) | Event::KeyRelease(_) => {
                     matched_key = self.dialogs.keys().next().cloned();
                 }
                 Event::Expose(e) => {
@@ -126,6 +126,7 @@ impl WindowManager {
                     if let Some(mut dlg) = self.dialogs.remove(&k) {
                         if dlg.grabs_keyboard() {
                             self.keyboard_grabbed = false;
+                            let _ = self.x11_tk.ungrab_keyboard();
                         }
                         dlg.close();
                     }
@@ -151,6 +152,7 @@ impl WindowManager {
                     if let Some(mut dlg) = self.dialogs.remove(&k) {
                         if dlg.grabs_keyboard() {
                             self.keyboard_grabbed = false;
+                            let _ = self.x11_tk.ungrab_keyboard();
                         }
                         dlg.close();
                     }

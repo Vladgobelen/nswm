@@ -161,17 +161,6 @@ impl WindowManager {
         self.wm.set_client_wm_state(client, 0);
         self.wm.update_client_list(&self.order);
 
-        if mc.normal_rect.w >= 200 && mc.normal_rect.h >= 120 {
-            self.store.update_geometry(
-                &mc.app_key,
-                mc.normal_rect.x,
-                mc.normal_rect.y,
-                mc.normal_rect.w,
-                mc.normal_rect.h,
-                mc.maximized,
-            );
-        }
-
         if !destroyed {
             let conn = self.wm.conn();
             let _ = conn.change_window_attributes(

@@ -59,24 +59,6 @@ impl WindowManager {
         self.clients.insert(client, mc);
         self.order.push(client);
 
-        if spec.start_fs {
-            self.set_fullscreen(client, true);
-        } else if spec.start_max {
-            self.set_maximized(client, true);
-        } else {
-            self.apply_client_geometry_force(client, normal_rect);
-        }
-
-        if spec.start_above {
-            self.set_above(client, true);
-        } else if spec.start_below {
-            self.set_below(client, true);
-        }
-
-        if spec.start_skip_taskbar {
-            self.set_skip_taskbar(client, true);
-        }
-
         if !spec.start_borderless {
             for idx in 0..self.lua_engine.widget_count() {
                 if let Some(snap) = self.clients.get(&client).map(|c| c.snapshot()) {
@@ -88,6 +70,30 @@ impl WindowManager {
 
         if let Some(mc) = self.clients.get_mut(&client) {
             mc.expand_by_padding = false;
+        }
+
+        let after_pad_rect = self
+            .clients
+            .get(&client)
+            .map(|c| c.rect)
+            .unwrap_or(normal_rect);
+
+        if spec.start_fs {
+            self.set_fullscreen(client, true);
+        } else if spec.start_max {
+            self.set_maximized(client, true);
+        } else {
+            self.apply_client_geometry_force(client, after_pad_rect);
+        }
+
+        if spec.start_above {
+            self.set_above(client, true);
+        } else if spec.start_below {
+            self.set_below(client, true);
+        }
+
+        if spec.start_skip_taskbar {
+            self.set_skip_taskbar(client, true);
         }
 
         if !spec.no_focus_on_open || self.active.is_none() {

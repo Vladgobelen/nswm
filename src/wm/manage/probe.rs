@@ -21,6 +21,23 @@ pub(super) struct ClientSpec {
     pub no_focus_on_open: bool,
 }
 
+fn resolve_exe_by_pid(pid: u32) -> Option<String> {
+    let link = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?;
+    let path_str = link.to_string_lossy().to_string();
+    if path_str.is_empty() {
+        return None;
+    }
+    let base = path_str.rsplit('/').next().unwrap_or("");
+    if matches!(
+        base,
+        "wine" | "wine64" | "wine-preloader" | "wine64-preloader" | "bwrap"
+    ) || path_str.starts_with("/tmp/.mount_")
+    {
+        return None;
+    }
+    Some(path_str)
+}
+
 impl WindowManager {
     pub(super) fn probe_client(&self, client: Window, _is_existing: bool) -> Option<ClientSpec> {
         let geom = self
@@ -32,11 +49,18 @@ impl WindowManager {
 
         let (_inst, class) = self.wm.prop_wm_class(client);
         let bridge_key = self.wm.prop_string(client, self.wm.atoms.nsde_app_key);
+        let pid_exe = self
+            .wm
+            .prop_u32(client, self.wm.atoms.net_wm_pid)
+            .and_then(resolve_exe_by_pid);
 
         let app_key = match bridge_key {
             Some(k) if !k.is_empty() => k,
-            _ if !class.is_empty() => format!("class:{class}"),
-            _ => format!("id:{client}"),
+            _ => match pid_exe {
+                Some(exe) => exe,
+                None if !class.is_empty() => format!("class:{class}"),
+                None => format!("id:{client}"),
+            },
         };
 
         let exe_path = if app_key.starts_with('/') {

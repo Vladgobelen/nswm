@@ -1,12 +1,41 @@
 //! Режимы окна: максимизация, полноэкранный режим, поверх всех, позади всех, пропуск в панели задач, без рамки.
 
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::Window;
+use x11rb::protocol::xproto::{ConfigureNotifyEvent, ConnectionExt as _, EventMask, Window};
 
 use crate::wm::wm_api::Padding;
 use crate::wm::WindowManager;
 
 impl WindowManager {
+    fn send_synthetic_configure(&self, client: Window) {
+        let Some(mc) = self.clients.get(&client) else {
+            return;
+        };
+        let pad = if mc.fullscreen || mc.borderless {
+            Padding::ZERO
+        } else {
+            mc.padding
+        };
+        let cw = (mc.rect.w - pad.left - pad.right).max(1) as u16;
+        let ch = (mc.rect.h - pad.top - pad.bottom).max(1) as u16;
+        let ev = ConfigureNotifyEvent {
+            response_type: x11rb::protocol::xproto::CONFIGURE_NOTIFY_EVENT,
+            sequence: 0,
+            event: client,
+            window: client,
+            above_sibling: x11rb::NONE,
+            x: (mc.rect.x + pad.left) as i16,
+            y: (mc.rect.y + pad.top) as i16,
+            width: cw,
+            height: ch,
+            border_width: 0,
+            override_redirect: false,
+        };
+        let conn = self.wm.conn();
+        let _ = conn.send_event(false, client, EventMask::STRUCTURE_NOTIFY, ev);
+        let _ = conn.flush();
+    }
+
     pub fn toggle_maximize(&mut self, client: Window) {
         let cur = self
             .clients
@@ -30,20 +59,17 @@ impl WindowManager {
         } else {
             mc.normal_rect
         };
-        let app_key = mc.app_key.clone();
-        let nr = mc.normal_rect;
         let hidden = mc.hidden;
         let above = mc.above;
         let below = mc.below;
         let skip = mc.skip_taskbar;
         let focused = self.active == Some(client);
 
-        self.apply_client_geometry_force(client, target);
         self.wm.update_client_net_state(
             client, focused, hidden, max, false, above, below, skip,
         );
-        self.store
-            .update_geometry(&app_key, nr.x, nr.y, nr.w, nr.h, max);
+        self.apply_client_geometry_force(client, target);
+        self.send_synthetic_configure(client);
         self.sync_lua_state();
     }
 
@@ -72,11 +98,15 @@ impl WindowManager {
         let skip = mc.skip_taskbar;
         let focused = self.active == Some(client);
 
-        self.apply_client_geometry_force(client, target);
-        self.restack_all();
         self.wm.update_client_net_state(
             client, focused, hidden, maximized, fs, above, below, skip,
         );
+        self.apply_client_geometry_force(client, target);
+        self.send_synthetic_configure(client);
+        self.restack_all();
+        if fs {
+            self.wm.focus_client(client);
+        }
         self.sync_lua_state();
     }
 
@@ -118,13 +148,13 @@ impl WindowManager {
     pub fn set_above(&mut self, client: Window, above: bool) {
         if let Some(mc) = self.clients.get(&client) {
             let app_key = mc.app_key.clone();
-            if !app_key.is_empty() && !app_key.starts_with("id:") {
-                let entry = self.store.entry_mut(&app_key);
+            let class = mc.class.clone();
+            if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
                 entry.above = above;
                 if above {
                     entry.below = false;
                 }
-                let _ = self.store.save_key(&app_key);
+                let _ = self.store.save_slug(&slug);
             }
         }
         self.apply_runtime_above(client, above);
@@ -159,13 +189,13 @@ impl WindowManager {
     pub fn set_below(&mut self, client: Window, below: bool) {
         if let Some(mc) = self.clients.get(&client) {
             let app_key = mc.app_key.clone();
-            if !app_key.is_empty() && !app_key.starts_with("id:") {
-                let entry = self.store.entry_mut(&app_key);
+            let class = mc.class.clone();
+            if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
                 entry.below = below;
                 if below {
                     entry.above = false;
                 }
-                let _ = self.store.save_key(&app_key);
+                let _ = self.store.save_slug(&slug);
             }
         }
         self.apply_runtime_below(client, below);
@@ -205,10 +235,10 @@ impl WindowManager {
         }
         mc.borderless = borderless;
         let app_key = mc.app_key.clone();
-        if !app_key.is_empty() && !app_key.starts_with("id:") {
-            let entry = self.store.entry_mut(&app_key);
+        let class = mc.class.clone();
+        if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
             entry.borderless = borderless;
-            let _ = self.store.save_key(&app_key);
+            let _ = self.store.save_slug(&slug);
         }
         if borderless {
             mc.padding = Padding::ZERO;
