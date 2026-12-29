@@ -96,6 +96,28 @@ impl WindowManager {
             self.set_skip_taskbar(client, true);
         }
 
+        // Контрольная проверка _NSDE_APP_KEY после установки EventMask::PROPERTY_CHANGE,
+        // чтобы не пропустить запись от nsbridge во время reparent_into_frame.
+        if let Some(latest_key) = self.wm.prop_string(client, self.wm.atoms.nsde_app_key) {
+            if !latest_key.is_empty() {
+                let mut key_updated = false;
+                if let Some(mc) = self.clients.get_mut(&client) {
+                    if mc.app_key != latest_key {
+                        mc.app_key = latest_key.clone();
+                        mc.exe_path = if latest_key.starts_with('/') {
+                            latest_key
+                        } else {
+                            String::new()
+                        };
+                        key_updated = true;
+                    }
+                }
+                if key_updated {
+                    self.apply_saved_rule_to_client(client);
+                }
+            }
+        }
+
         if !spec.no_focus_on_open || self.active.is_none() {
             self.focus_window(client);
         } else {

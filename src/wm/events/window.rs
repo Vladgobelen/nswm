@@ -5,13 +5,46 @@ use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
     ConfigWindow, ConfigureNotifyEvent, ConfigureRequestEvent, ConfigureWindowAux,
     ConnectionExt as _, DestroyNotifyEvent, EventMask, ExposeEvent, PropertyNotifyEvent,
-    UnmapNotifyEvent,
+    UnmapNotifyEvent, Window,
 };
 
 use crate::wm::wm_api::Padding;
 use crate::wm::WindowManager;
 
 impl WindowManager {
+    fn resync_app_key_if_fallback(&mut self, win: Window) -> bool {
+        let is_fallback = self
+            .clients
+            .get(&win)
+            .map(|mc| mc.app_key.starts_with("id:") || mc.app_key.starts_with("class:"))
+            .unwrap_or(false);
+        if !is_fallback {
+            return false;
+        }
+        let Some(latest_key) = self.wm.prop_string(win, self.wm.atoms.nsde_app_key) else {
+            return false;
+        };
+        if latest_key.is_empty() {
+            return false;
+        }
+        let mut changed = false;
+        if let Some(mc) = self.clients.get_mut(&win) {
+            if mc.app_key != latest_key {
+                mc.app_key = latest_key.clone();
+                mc.exe_path = if latest_key.starts_with('/') {
+                    latest_key
+                } else {
+                    String::new()
+                };
+                changed = true;
+            }
+        }
+        if changed {
+            self.apply_saved_rule_to_client(win);
+        }
+        changed
+    }
+
     pub(super) fn on_unmap_notify(&mut self, e: UnmapNotifyEvent) {
         let Some(mc) = self.clients.get_mut(&e.window) else {
             return;
@@ -204,7 +237,7 @@ impl WindowManager {
                         changed = true;
                     }
                 }
-                if changed {
+                if !self.resync_app_key_if_fallback(e.window) && changed {
                     self.apply_saved_rule_to_client(e.window);
                 }
             }
@@ -224,6 +257,7 @@ impl WindowManager {
                     &mut self.scratch_buf,
                 );
             }
+            self.resync_app_key_if_fallback(e.window);
         }
     }
 
