@@ -35,15 +35,7 @@ impl WindowManager {
         let Some(mc) = self.clients.get(&client) else {
             return;
         };
-        if mc.hidden {
-            return;
-        }
-        let ffm = self
-            .store
-            .get(&mc.app_key)
-            .map(|r| r.focus_follows_mouse)
-            .unwrap_or(false);
-        if ffm {
+        if !mc.hidden && mc.policy.focus_follows_mouse {
             self.focus_window(client);
         }
     }
@@ -152,19 +144,12 @@ impl WindowManager {
             let mut target_cursor = self.wm.cursors.normal;
             let mut fid = x11rb::NONE;
 
-            let lock_size = self
-                .clients
-                .get(&client)
-                .and_then(|mc| self.store.get(&mc.app_key))
-                .map(|r| r.lock_size)
-                .unwrap_or(false);
-
             if let Some(mc) = self.clients.get_mut(&client) {
                 let lx = e.event_x as i32;
                 let ly = e.event_y as i32;
                 fid = mc.frame_win;
 
-                if !lock_size {
+                if !mc.policy.lock_size {
                     for (zone, cname) in mc.cursor_zones.iter().rev() {
                         if zone.contains(lx, ly) {
                             target_cursor = self.wm.cursors.by_name(cname);
@@ -194,6 +179,8 @@ impl WindowManager {
         if self.drag_op.is_some() {
             self.update_window_drag(rx, ry);
             self.finish_window_drag();
+            self.lua_engine.on_pointer_release(rx, ry, e.detail);
+            self.flush_lua_commands();
             return;
         }
 

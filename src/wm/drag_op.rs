@@ -1,4 +1,4 @@
-//! Нативное интерактивное перемещение и изменение размера окна с учётом правил блокировок и лимитов.
+//! Нативное интерактивное перемещение и изменение размера окна с учётом runtime-политики.
 
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::Window;
@@ -29,15 +29,7 @@ impl WindowManager {
         let Some(mc) = self.clients.get(&client) else {
             return;
         };
-        if mc.fullscreen || mc.maximized {
-            return;
-        }
-        if self
-            .store
-            .find_rule(&mc.app_key, &mc.class)
-            .map(|r| r.lock_position)
-            .unwrap_or(false)
-        {
+        if mc.fullscreen || mc.maximized || mc.policy.lock_position {
             return;
         }
         let start_rect = mc.rect;
@@ -54,15 +46,7 @@ impl WindowManager {
         let Some(mc) = self.clients.get(&client) else {
             return;
         };
-        if mc.fullscreen || mc.maximized {
-            return;
-        }
-        if self
-            .store
-            .find_rule(&mc.app_key, &mc.class)
-            .map(|r| r.lock_size)
-            .unwrap_or(false)
-        {
+        if mc.fullscreen || mc.maximized || mc.policy.lock_size {
             return;
         }
         let left = edges.contains("left");
@@ -109,17 +93,14 @@ impl WindowManager {
         let sr = op.start_rect;
 
         let (min_w, min_h, max_w, max_h, lock_pos) = if let Some(mc) = self.clients.get(&op.client) {
-            if let Some(r) = self.store.find_rule(&mc.app_key, &mc.class) {
-                (
-                    r.min_w.unwrap_or(160).max(60),
-                    r.min_h.unwrap_or(100).max(40),
-                    r.max_w.unwrap_or(self.wm.screen_w * 4),
-                    r.max_h.unwrap_or(self.wm.screen_h * 4),
-                    r.lock_position,
-                )
-            } else {
-                (160, 100, self.wm.screen_w * 4, self.wm.screen_h * 4, false)
-            }
+            let p = mc.policy;
+            (
+                p.min_w.unwrap_or(160).max(60),
+                p.min_h.unwrap_or(100).max(40),
+                p.max_w.unwrap_or(self.wm.screen_w * 4),
+                p.max_h.unwrap_or(self.wm.screen_h * 4),
+                p.lock_position,
+            )
         } else {
             (160, 100, self.wm.screen_w * 4, self.wm.screen_h * 4, false)
         };

@@ -1,4 +1,4 @@
-//! Создание окна-рамки напрямую в `X11Wm` и X11-репарентинг клиента.
+//! Создание окна-рамки в `X11Wm` и репарентинг клиента (без маппинга рамки до решения Lua).
 
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{
@@ -17,7 +17,7 @@ impl WindowManager {
         client: Window,
         spec: &ClientSpec,
     ) -> Option<(FrameSurface, u32)> {
-        let r = spec.frame_rect;
+        let r = spec.raw_rect;
         let frame = match self.wm.create_frame_window(r) {
             Ok(f) => f,
             Err(e) => {
@@ -27,7 +27,6 @@ impl WindowManager {
         };
 
         self.frame_to_client.insert(frame.win, client);
-        self.wm.map_frame_above(frame.win, r);
 
         let ignore_unmap = {
             let conn = self.wm.conn();

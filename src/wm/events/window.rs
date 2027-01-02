@@ -40,7 +40,8 @@ impl WindowManager {
             }
         }
         if changed {
-            self.apply_saved_rule_to_client(win);
+            self.sync_lua_state();
+            self.notify_lua_window_updated(win);
         }
         changed
     }
@@ -74,18 +75,8 @@ impl WindowManager {
             } else {
                 mc.padding
             };
-            let is_dialog = self.is_dialog_window(e.window);
-            let rule_opt = if is_dialog {
-                None
-            } else {
-                self.store.find_rule(&mc.app_key, &mc.class)
-            };
-            let lock_pos = rule_opt
-                .map(|r| r.lock_position || (r.remember_geometry && r.x.is_some() && r.y.is_some()))
-                .unwrap_or(false);
-            let lock_size = rule_opt
-                .map(|r| r.lock_size || (r.remember_geometry && r.w.is_some() && r.h.is_some()))
-                .unwrap_or(false);
+            let lock_pos = mc.policy.lock_position;
+            let lock_size = mc.policy.lock_size;
 
             let mut r = mc.rect;
             if !lock_pos {
@@ -98,26 +89,28 @@ impl WindowManager {
             }
             if !lock_size {
                 if e.value_mask.contains(ConfigWindow::WIDTH) {
-                    r.w = (e.width as i32 + pad.left + pad.right).max(100);
+                    r.w = (e.width as i32 + pad.left + pad.right).max(160);
                 }
                 if e.value_mask.contains(ConfigWindow::HEIGHT) {
-                    r.h = (e.height as i32 + pad.top + pad.bottom).max(80);
+                    r.h = (e.height as i32 + pad.top + pad.bottom).max(100);
                 }
             }
 
-            if !is_dialog {
-                r = self.clamp_rect_to_rules(e.window, r);
+            r = self.clamp_rect_to_policy(e.window, r);
+            if !lock_size {
+                r.w = r.w.min(self.workarea.w);
+                r.h = r.h.min(self.workarea.h);
             }
-            r.w = r.w.min(self.workarea.w);
-            r.h = r.h.min(self.workarea.h);
-            r.x = r.x.clamp(
-                self.workarea.x,
-                (self.workarea.x + self.workarea.w - r.w).max(self.workarea.x),
-            );
-            r.y = r.y.clamp(
-                self.workarea.y,
-                (self.workarea.y + self.workarea.h - r.h).max(self.workarea.y),
-            );
+            if !lock_pos {
+                r.x = r.x.clamp(
+                    self.workarea.x,
+                    (self.workarea.x + self.workarea.w - r.w).max(self.workarea.x),
+                );
+                r.y = r.y.clamp(
+                    self.workarea.y,
+                    (self.workarea.y + self.workarea.h - r.h).max(self.workarea.y),
+                );
+            }
 
             if !mc.maximized && !mc.fullscreen && !self.pointer_grabbed && (!lock_pos || !lock_size) {
                 self.apply_client_geometry(e.window, r);
@@ -187,7 +180,7 @@ impl WindowManager {
                     }
                     if mc.maximized {
                         self.apply_client_geometry(c, new_wa);
-                    } else {
+                    } else if !mc.policy.lock_position {
                         let mut r = mc.rect;
                         r.w = r.w.min(new_wa.w);
                         r.h = r.h.min(new_wa.h);
@@ -220,7 +213,8 @@ impl WindowManager {
                         }
                     }
                     if changed {
-                        self.apply_saved_rule_to_client(e.window);
+                        self.sync_lua_state();
+                        self.notify_lua_window_updated(e.window);
                     }
                 }
             }
@@ -238,7 +232,8 @@ impl WindowManager {
                     }
                 }
                 if !self.resync_app_key_if_fallback(e.window) && changed {
-                    self.apply_saved_rule_to_client(e.window);
+                    self.sync_lua_state();
+                    self.notify_lua_window_updated(e.window);
                 }
             }
         } else if self.clients.contains_key(&e.window)

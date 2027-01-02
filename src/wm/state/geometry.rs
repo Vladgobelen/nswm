@@ -1,4 +1,4 @@
-//! Геометрия окна: отступы декораций, ограничения min/max и применение размеров к контейнеру и клиенту.
+//! Геометрия окна: отступы декораций, runtime-ограничения и применение размеров к контейнеру и клиенту.
 
 use nstk::geometry::Rect;
 use x11rb::connection::Connection;
@@ -8,37 +8,22 @@ use crate::wm::wm_api::Padding;
 use crate::wm::WindowManager;
 
 impl WindowManager {
-    pub fn clamp_rect_to_rules(&self, client: Window, mut rect: Rect) -> Rect {
+    pub fn clamp_rect_to_policy(&self, client: Window, mut rect: Rect) -> Rect {
         let Some(mc) = self.clients.get(&client) else {
             return rect;
         };
         if mc.fullscreen || mc.maximized {
             return rect;
         }
-        if let Some(r) = self.store.get(&mc.app_key) {
-            let min_w = r.min_w.unwrap_or(100).max(60);
-            let min_h = r.min_h.unwrap_or(80).max(40);
-            let max_w = r.max_w.unwrap_or(self.wm.screen_w * 4).max(min_w);
-            let max_h = r.max_h.unwrap_or(self.wm.screen_h * 4).max(min_h);
-            rect.w = rect.w.clamp(min_w, max_w);
-            rect.h = rect.h.clamp(min_h, max_h);
-            if r.lock_position {
-                if let Some(lx) = r.x {
-                    rect.x = lx;
-                }
-                if let Some(ly) = r.y {
-                    rect.y = ly;
-                }
-            }
-            if r.lock_size {
-                if let Some(lw) = r.w {
-                    rect.w = lw.clamp(min_w, max_w);
-                }
-                if let Some(lh) = r.h {
-                    rect.h = lh.clamp(min_h, max_h);
-                }
-            }
-        }
+        let p = mc.policy;
+        let min_w = p.min_w.unwrap_or(100).max(60);
+        let min_h = p.min_h.unwrap_or(80).max(40);
+        let max_w = p.max_w.unwrap_or(self.wm.screen_w * 4).max(min_w);
+        let max_h = p.max_h.unwrap_or(self.wm.screen_h * 4).max(min_h);
+        rect.w = rect.w.clamp(min_w, max_w);
+        rect.h = rect.h.clamp(min_h, max_h);
+        rect.x = rect.x.clamp(0, (self.wm.screen_w - rect.w).max(0));
+        rect.y = rect.y.clamp(0, (self.wm.screen_h - rect.h).max(0));
         rect
     }
 
@@ -85,7 +70,7 @@ impl WindowManager {
         rect: Rect,
         force_client_reconfig: bool,
     ) {
-        let rect = self.clamp_rect_to_rules(client, rect);
+        let rect = self.clamp_rect_to_policy(client, rect);
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };

@@ -1,4 +1,4 @@
-//! Сбор свойств клиента, чтение правил из `WindowStore` и расчёт начальной геометрии.
+//! Чтение сырых X11-свойств клиента без прикладной логики позиционирования.
 
 use nstk::geometry::Rect;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
@@ -10,15 +10,9 @@ pub(super) struct ClientSpec {
     pub class: String,
     pub exe_path: String,
     pub title: String,
-    pub frame_rect: Rect,
-    pub expand_by_padding: bool,
+    pub raw_rect: Rect,
     pub start_fs: bool,
-    pub start_max: bool,
-    pub start_borderless: bool,
-    pub start_above: bool,
-    pub start_below: bool,
     pub start_skip_taskbar: bool,
-    pub no_focus_on_open: bool,
 }
 
 fn resolve_exe_by_pid(pid: u32) -> Option<String> {
@@ -49,17 +43,6 @@ fn resolve_exe_by_pid(pid: u32) -> Option<String> {
 }
 
 impl WindowManager {
-    pub fn is_dialog_window(&self, client: Window) -> bool {
-        let types = self.wm.prop_atoms(client, self.wm.atoms.net_wm_window_type);
-        if types.contains(&self.wm.atoms.net_wm_window_type_dialog) {
-            return true;
-        }
-        if types.contains(&self.wm.atoms.net_wm_window_type_normal) {
-            return false;
-        }
-        types.contains(&self.wm.atoms.net_wm_window_type_utility)
-    }
-
     pub(super) fn probe_client(&self, client: Window, _is_existing: bool) -> Option<ClientSpec> {
         let geom = self
             .wm
@@ -102,115 +85,25 @@ impl WindowManager {
                 }
             });
 
-        let is_dialog = self.is_dialog_window(client);
         let states = self.wm.prop_atoms(client, self.wm.atoms.net_wm_state);
-        let saved = if is_dialog {
-            None
-        } else {
-            self.store.find_rule(&app_key, &class).cloned()
-        };
+        let start_fs = states.contains(&self.wm.atoms.net_wm_state_fullscreen);
+        let start_skip_taskbar = states.contains(&self.wm.atoms.net_wm_state_skip_taskbar);
 
-        let start_fs = states.contains(&self.wm.atoms.net_wm_state_fullscreen)
-            || saved.as_ref().map(|r| r.fullscreen).unwrap_or(false);
-        let start_max = !start_fs
-            && !is_dialog
-            && saved.as_ref().map(|r| r.maximized).unwrap_or(false);
-        let start_borderless = saved.as_ref().map(|r| r.borderless).unwrap_or(false);
-        let start_above = saved.as_ref().map(|r| r.above).unwrap_or(false);
-        let start_below = !start_above && saved.as_ref().map(|r| r.below).unwrap_or(false);
-        let start_skip_taskbar = states.contains(&self.wm.atoms.net_wm_state_skip_taskbar)
-            || saved.as_ref().map(|r| r.skip_taskbar).unwrap_or(false);
-        let no_focus_on_open = saved.as_ref().map(|r| r.no_focus_on_open).unwrap_or(false);
-
-        let mut fw = (geom.width as i32).max(160);
-        let mut fh = (geom.height as i32).max(90);
-        let mut has_saved_size = false;
-
-        if let Some(ref r) = saved {
-            if r.remember_geometry || r.lock_size {
-                if let (Some(sw), Some(sh)) = (r.w, r.h) {
-                    if sw >= 100 && sh >= 80 {
-                        fw = sw;
-                        fh = sh;
-                        has_saved_size = true;
-                    }
-                }
-            }
-            if let Some(mw) = r.min_w {
-                fw = fw.max(mw);
-            }
-            if let Some(mh) = r.min_h {
-                fh = fh.max(mh);
-            }
-            if let Some(xw) = r.max_w {
-                fw = fw.min(xw);
-            }
-            if let Some(xh) = r.max_h {
-                fh = fh.min(xh);
-            }
-        }
-
-        let expand_by_padding = !start_borderless && !has_saved_size;
-
-        let mut has_saved_pos = false;
-        let (mut fx, mut fy) = if let Some(ref r) = saved {
-            if r.remember_geometry || r.lock_position {
-                if let (Some(sx), Some(sy)) = (r.x, r.y) {
-                    has_saved_pos = true;
-                    (sx, sy)
-                } else if geom.x != 0 || geom.y != 0 {
-                    (geom.x as i32, geom.y as i32)
-                } else {
-                    (
-                        self.workarea.x + (self.workarea.w - fw).max(0) / 2,
-                        self.workarea.y + (self.workarea.h - fh).max(0) / 2,
-                    )
-                }
-            } else if geom.x != 0 || geom.y != 0 {
-                (geom.x as i32, geom.y as i32)
-            } else {
-                (
-                    self.workarea.x + (self.workarea.w - fw).max(0) / 2,
-                    self.workarea.y + (self.workarea.h - fh).max(0) / 2,
-                )
-            }
-        } else if geom.x != 0 || geom.y != 0 {
-            (geom.x as i32, geom.y as i32)
-        } else {
-            (
-                self.workarea.x + (self.workarea.w - fw).max(0) / 2,
-                self.workarea.y + (self.workarea.h - fh).max(0) / 2,
-            )
-        };
-
-        if !has_saved_pos {
-            fx = fx.clamp(
-                self.workarea.x,
-                (self.workarea.x + self.workarea.w - fw).max(self.workarea.x),
-            );
-            fy = fy.clamp(
-                self.workarea.y,
-                (self.workarea.y + self.workarea.h - fh).max(self.workarea.y),
-            );
-        } else {
-            fx = fx.clamp(0, (self.wm.screen_w - fw).max(0));
-            fy = fy.clamp(0, (self.wm.screen_h - fh).max(0));
-        }
+        let raw_rect = Rect::new(
+            geom.x as i32,
+            geom.y as i32,
+            (geom.width as i32).max(1),
+            (geom.height as i32).max(1),
+        );
 
         Some(ClientSpec {
             app_key,
             class,
             exe_path,
             title,
-            frame_rect: Rect::new(fx, fy, fw, fh),
-            expand_by_padding,
+            raw_rect,
             start_fs,
-            start_max,
-            start_borderless,
-            start_above,
-            start_below,
             start_skip_taskbar,
-            no_focus_on_open,
         })
     }
 }

@@ -1,7 +1,6 @@
 #![forbid(unsafe_code)]
 //! nswm — минимальный репарентинг-WM для NSDE на базе единого X11-соединения и тулкита nstk.
 
-mod store;
 mod wm;
 mod x11;
 

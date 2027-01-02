@@ -1,4 +1,4 @@
-//! Обработка EWMH/ICCCM `ClientMessage` от клиентов и панели (без перезаписи правил в `windows.json`).
+//! Обработка EWMH/ICCCM `ClientMessage` от клиентов и панели.
 
 use x11rb::protocol::xproto::ClientMessageEvent;
 
@@ -11,12 +11,10 @@ impl WindowManager {
             let source_indication = data[0];
             if source_indication != 2 {
                 if let Some(mc) = self.clients.get(&e.window) {
-                    let prevent = self
-                        .store
-                        .get(&mc.app_key)
-                        .map(|r| r.focus_stealing_prevention)
-                        .unwrap_or(false);
-                    if prevent && self.active.is_some() && self.active != Some(e.window) {
+                    if mc.policy.focus_stealing_prevention
+                        && self.active.is_some()
+                        && self.active != Some(e.window)
+                    {
                         return;
                     }
                 }
@@ -68,7 +66,7 @@ impl WindowManager {
                     .get(&e.window)
                     .map(|c| c.above)
                     .unwrap_or(false);
-                self.apply_runtime_above(e.window, resolve_next(cur));
+                self.set_above(e.window, resolve_next(cur));
             }
 
             if match_atom(self.wm.atoms.net_wm_state_below) {
@@ -77,7 +75,7 @@ impl WindowManager {
                     .get(&e.window)
                     .map(|c| c.below)
                     .unwrap_or(false);
-                self.apply_runtime_below(e.window, resolve_next(cur));
+                self.set_below(e.window, resolve_next(cur));
             }
 
             if match_atom(self.wm.atoms.net_wm_state_skip_taskbar) {
@@ -86,7 +84,7 @@ impl WindowManager {
                     .get(&e.window)
                     .map(|c| c.skip_taskbar)
                     .unwrap_or(false);
-                self.apply_runtime_skip_taskbar(e.window, resolve_next(cur));
+                self.set_skip_taskbar(e.window, resolve_next(cur));
             }
         }
     }

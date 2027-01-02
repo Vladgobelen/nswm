@@ -10,7 +10,7 @@ pub mod overlays;
 pub mod state;
 pub mod wm_api;
 
-pub use client::ManagedClient;
+pub use client::{ManagedClient, WindowPolicy};
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -27,18 +27,16 @@ use nstk::x11::X11Backend;
 use x11rb::connection::Connection;
 use x11rb::protocol::xproto::{ConnectionExt as _, Window};
 
-use crate::store::WindowStore;
 use crate::x11::X11Wm;
 
 use drag_op::WindowDragOp;
-use wm_api::{RuleSnapshot, WinSnapshot, WmHost};
+use wm_api::{WinSnapshot, WmHost};
 
 pub struct WindowManager {
     pub wm: X11Wm,
     pub x11_tk: Rc<X11Backend>,
     pub theme: Theme,
     pub scratch_buf: PixelBuffer,
-    pub store: WindowStore,
     pub lua_engine: WmHost,
     pub clients: HashMap<Window, ManagedClient>,
     pub frame_to_client: HashMap<Window, Window>,
@@ -63,7 +61,6 @@ impl WindowManager {
         theme: Theme,
         lua_engine: WmHost,
     ) -> Self {
-        let store = WindowStore::load_default();
         let workarea = wm.compute_workarea();
         lua_engine.update_metrics(workarea, (wm.screen_w, wm.screen_h));
         let init_w = wm.screen_w.max(1) as u32;
@@ -72,7 +69,6 @@ impl WindowManager {
             x11_tk,
             theme,
             scratch_buf: PixelBuffer::new(init_w, 32),
-            store,
             lua_engine,
             clients: HashMap::new(),
             frame_to_client: HashMap::new(),
@@ -106,65 +102,7 @@ impl WindowManager {
             .rev()
             .filter_map(|id| self.clients.get(id).map(|c| c.snapshot()))
             .collect();
-        let mut rules = HashMap::new();
-        for (&id, mc) in &self.clients {
-            if let Some(r) = self.store.find_rule(&mc.app_key, &mc.class) {
-                rules.insert(
-                    id,
-                    RuleSnapshot {
-                        app_key: mc.app_key.clone(),
-                        x: r.x,
-                        y: r.y,
-                        w: r.w,
-                        h: r.h,
-                        min_w: r.min_w,
-                        min_h: r.min_h,
-                        max_w: r.max_w,
-                        max_h: r.max_h,
-                        maximized: r.maximized,
-                        fullscreen: r.fullscreen,
-                        borderless: r.borderless,
-                        above: r.above,
-                        below: r.below,
-                        skip_taskbar: r.skip_taskbar,
-                        remember_geometry: r.remember_geometry,
-                        lock_position: r.lock_position,
-                        lock_size: r.lock_size,
-                        no_focus_on_open: r.no_focus_on_open,
-                        focus_stealing_prevention: r.focus_stealing_prevention,
-                        focus_follows_mouse: r.focus_follows_mouse,
-                    },
-                );
-            } else {
-                rules.insert(
-                    id,
-                    RuleSnapshot {
-                        app_key: mc.app_key.clone(),
-                        x: None,
-                        y: None,
-                        w: None,
-                        h: None,
-                        min_w: None,
-                        min_h: None,
-                        max_w: None,
-                        max_h: None,
-                        maximized: mc.maximized,
-                        fullscreen: mc.fullscreen,
-                        borderless: mc.borderless,
-                        above: mc.above,
-                        below: mc.below,
-                        skip_taskbar: mc.skip_taskbar,
-                        remember_geometry: true,
-                        lock_position: false,
-                        lock_size: false,
-                        no_focus_on_open: false,
-                        focus_stealing_prevention: false,
-                        focus_follows_mouse: false,
-                    },
-                );
-            }
-        }
-        self.lua_engine.sync_windows(&list, rules);
+        self.lua_engine.sync_windows(&list);
     }
 }
 

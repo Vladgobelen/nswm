@@ -119,7 +119,7 @@ impl WindowManager {
         self.set_above(client, !cur);
     }
 
-    pub fn apply_runtime_above(&mut self, client: Window, above: bool) {
+    pub fn set_above(&mut self, client: Window, above: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
@@ -145,22 +145,7 @@ impl WindowManager {
         self.sync_lua_state();
     }
 
-    pub fn set_above(&mut self, client: Window, above: bool) {
-        if let Some(mc) = self.clients.get(&client) {
-            let app_key = mc.app_key.clone();
-            let class = mc.class.clone();
-            if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
-                entry.above = above;
-                if above {
-                    entry.below = false;
-                }
-                let _ = self.store.save_slug(&slug);
-            }
-        }
-        self.apply_runtime_above(client, above);
-    }
-
-    pub fn apply_runtime_below(&mut self, client: Window, below: bool) {
+    pub fn set_below(&mut self, client: Window, below: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
@@ -186,22 +171,7 @@ impl WindowManager {
         self.sync_lua_state();
     }
 
-    pub fn set_below(&mut self, client: Window, below: bool) {
-        if let Some(mc) = self.clients.get(&client) {
-            let app_key = mc.app_key.clone();
-            let class = mc.class.clone();
-            if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
-                entry.below = below;
-                if below {
-                    entry.above = false;
-                }
-                let _ = self.store.save_slug(&slug);
-            }
-        }
-        self.apply_runtime_below(client, below);
-    }
-
-    pub fn apply_runtime_skip_taskbar(&mut self, client: Window, skip: bool) {
+    pub fn set_skip_taskbar(&mut self, client: Window, skip: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
         };
@@ -222,10 +192,6 @@ impl WindowManager {
         self.sync_lua_state();
     }
 
-    pub fn set_skip_taskbar(&mut self, client: Window, skip: bool) {
-        self.apply_runtime_skip_taskbar(client, skip);
-    }
-
     pub fn set_borderless(&mut self, client: Window, borderless: bool) {
         let Some(mc) = self.clients.get_mut(&client) else {
             return;
@@ -234,15 +200,14 @@ impl WindowManager {
             return;
         }
         mc.borderless = borderless;
-        let app_key = mc.app_key.clone();
-        let class = mc.class.clone();
-        if let Some((entry, slug)) = self.store.entry_mut_for(&app_key, &class) {
-            entry.borderless = borderless;
-            let _ = self.store.save_slug(&slug);
-        }
         if borderless {
+            let old_pad = mc.padding;
             mc.padding = Padding::ZERO;
-            let rect = mc.rect;
+            let mut rect = mc.rect;
+            if mc.expand_by_padding && !mc.maximized && !mc.fullscreen {
+                rect.w = (rect.w - old_pad.left - old_pad.right).max(1);
+                rect.h = (rect.h - old_pad.top - old_pad.bottom).max(1);
+            }
             self.apply_client_geometry_force(client, rect);
         } else {
             mc.padding = Padding::ZERO;

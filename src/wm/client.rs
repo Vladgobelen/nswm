@@ -1,4 +1,4 @@
-//! Клиентское окно в WM: состояние, полосный рендеринг рамки и сборка декораций из Lua.
+//! Клиентское окно в WM: состояние, runtime-политика, полосный рендеринг рамки и сборка декораций из Lua.
 
 use nstk::buffer::PixelBuffer;
 use nstk::field::{Field, Invalidate, Theme};
@@ -7,6 +7,18 @@ use x11rb::protocol::xproto::{Gcontext, Window};
 
 use crate::wm::wm_api::{Padding, WinSnapshot, WmHost};
 use crate::x11::X11Wm;
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct WindowPolicy {
+    pub min_w: Option<i32>,
+    pub min_h: Option<i32>,
+    pub max_w: Option<i32>,
+    pub max_h: Option<i32>,
+    pub lock_position: bool,
+    pub lock_size: bool,
+    pub focus_stealing_prevention: bool,
+    pub focus_follows_mouse: bool,
+}
 
 pub struct ManagedClient {
     pub client: Window,
@@ -22,6 +34,7 @@ pub struct ManagedClient {
     pub normal_rect: Rect,
     pub padding: Padding,
     pub expand_by_padding: bool,
+    pub policy: WindowPolicy,
     pub cursor_zones: Vec<(Rect, String)>,
     pub focused: bool,
     pub hidden: bool,
@@ -38,6 +51,7 @@ impl ManagedClient {
     pub fn snapshot(&self) -> WinSnapshot {
         WinSnapshot {
             id: self.client,
+            app_key: self.app_key.clone(),
             title: self.title.clone(),
             class: self.class.clone(),
             exe_path: self.exe_path.clone(),

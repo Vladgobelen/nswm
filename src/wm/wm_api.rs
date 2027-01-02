@@ -1,4 +1,4 @@
-//! Публикация API `wm` для виджетов ВМ поверх `nstk::lua::AppWidgetHost`.
+//! Публикация абстрактного API `wm` для Lua-виджетов поверх `nstk::lua::AppWidgetHost`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -15,6 +15,8 @@ use nstk::DeTheme;
 use serde::Serialize;
 use serde_json::json;
 use x11rb::protocol::xproto::Window;
+
+use crate::wm::WindowPolicy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Padding {
@@ -33,31 +35,6 @@ impl Padding {
     };
 }
 
-#[derive(Debug, Clone, Serialize)]
-pub struct RuleSnapshot {
-    pub app_key: String,
-    pub x: Option<i32>,
-    pub y: Option<i32>,
-    pub w: Option<i32>,
-    pub h: Option<i32>,
-    pub min_w: Option<i32>,
-    pub min_h: Option<i32>,
-    pub max_w: Option<i32>,
-    pub max_h: Option<i32>,
-    pub maximized: bool,
-    pub fullscreen: bool,
-    pub borderless: bool,
-    pub above: bool,
-    pub below: bool,
-    pub skip_taskbar: bool,
-    pub remember_geometry: bool,
-    pub lock_position: bool,
-    pub lock_size: bool,
-    pub no_focus_on_open: bool,
-    pub focus_stealing_prevention: bool,
-    pub focus_follows_mouse: bool,
-}
-
 #[derive(Debug)]
 pub struct PopupItemSpec {
     pub label: String,
@@ -72,11 +49,16 @@ pub enum WmCommand {
     FocusNext,
     Close(Window),
     Minimize(Window),
+    SetMaximized(Window, bool),
     ToggleMaximize(Window),
     SetFullscreen(Window, bool),
+    SetAbove(Window, bool),
     ToggleAbove(Window),
+    SetBelow(Window, bool),
+    SetSkipTaskbar(Window, bool),
     SetBorderless(Window, bool),
     SetPadding(Window, Padding),
+    SetPolicy(Window, WindowPolicy),
     MoveResize(Window, Rect),
     BeginMove(Window),
     BeginResize(Window, String),
@@ -85,11 +67,7 @@ pub enum WmCommand {
     GrabKeyboard,
     UngrabKeyboard,
     BindHotkeys(HashMap<String, String>),
-    SaveGeometry(Window),
     RefreshDecorations(Window),
-    SetRuleBool(Window, String, bool),
-    SetRuleInt(Window, String, Option<i32>),
-    ResetRule(Window),
     EmitEvent(String, Vec<ScriptValueKey>),
     OpenPopup(i32, i32, Vec<PopupItemSpec>),
     OpenDialog(String, ScriptValueKey),
@@ -99,6 +77,7 @@ pub enum WmCommand {
 #[derive(Debug, Clone, Serialize)]
 pub struct WinSnapshot {
     pub id: Window,
+    pub app_key: String,
     pub title: String,
     pub class: String,
     pub exe_path: String,
@@ -137,24 +116,35 @@ fn theme_to_json(th: &DeTheme) -> serde_json::Value {
     })
 }
 
-fn rule_to_json(r: Option<&RuleSnapshot>) -> serde_json::Value {
-    match r {
-        Some(rule) => serde_json::to_value(rule).unwrap_or_else(|_| json!({})),
-        None => json!({
-            "app_key": "",
-            "remember_geometry": true,
-            "lock_position": false,
-            "lock_size": false,
-            "maximized": false,
-            "fullscreen": false,
-            "borderless": false,
-            "above": false,
-            "below": false,
-            "skip_taskbar": false,
-            "no_focus_on_open": false,
-            "focus_stealing_prevention": false,
-            "focus_follows_mouse": false,
-        }),
+fn parse_opt_i32(val: Option<&serde_json::Value>) -> Option<i32> {
+    let v = val?;
+    v.as_i64()
+        .map(|i| i as i32)
+        .or_else(|| v.as_f64().map(|f| f.round() as i32))
+}
+
+fn parse_policy_json(v: &serde_json::Value) -> WindowPolicy {
+    WindowPolicy {
+        min_w: parse_opt_i32(v.get("min_w")),
+        min_h: parse_opt_i32(v.get("min_h")),
+        max_w: parse_opt_i32(v.get("max_w")),
+        max_h: parse_opt_i32(v.get("max_h")),
+        lock_position: v
+            .get("lock_position")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
+        lock_size: v
+            .get("lock_size")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
+        focus_stealing_prevention: v
+            .get("focus_stealing_prevention")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
+        focus_follows_mouse: v
+            .get("focus_follows_mouse")
+            .and_then(|b| b.as_bool())
+            .unwrap_or(false),
     }
 }
 
@@ -162,7 +152,6 @@ pub struct WmHost {
     host: AppWidgetHost,
     api_state: Rc<WmApiState>,
     queue: Rc<RefCell<Vec<WmCommand>>>,
-    rules_cache: Rc<RefCell<HashMap<Window, RuleSnapshot>>>,
 }
 
 impl WmHost {
@@ -170,8 +159,6 @@ impl WmHost {
         let wdir = widgets_dir();
         let engine = create_engine(&[wdir.as_path()])?;
         let queue = Rc::new(RefCell::new(Vec::new()));
-        let rules_cache: Rc<RefCell<HashMap<Window, RuleSnapshot>>> =
-            Rc::new(RefCell::new(HashMap::new()));
 
         let api_state = Rc::new(WmApiState {
             workarea: Cell::new(workarea),
@@ -208,27 +195,6 @@ impl WmHost {
         )?;
 
         {
-            let rc = Rc::clone(&rules_cache);
-            wm.add_fn_u32_ret_json("get_rule", move |id| rule_to_json(rc.borrow().get(&id)))?;
-        }
-        {
-            let q = Rc::clone(&queue);
-            wm.add_fn3_u32_str_json("set_rule", move |id, key, val| match val {
-                serde_json::Value::Bool(b) => {
-                    q.borrow_mut().push(WmCommand::SetRuleBool(id, key, b));
-                }
-                serde_json::Value::Number(n) => {
-                    let iv = n.as_i64().or_else(|| n.as_f64().map(|f| f.round() as i64));
-                    q.borrow_mut()
-                        .push(WmCommand::SetRuleInt(id, key, iv.map(|v| v as i32)));
-                }
-                serde_json::Value::Null => {
-                    q.borrow_mut().push(WmCommand::SetRuleInt(id, key, None));
-                }
-                _ => {}
-            })?;
-        }
-        {
             let q = Rc::clone(&queue);
             wm.add_fn_map_str("bind_hotkeys", move |map| {
                 q.borrow_mut().push(WmCommand::BindHotkeys(map));
@@ -256,8 +222,6 @@ impl WmHost {
         push_id_cmd!("toggle_maximize", WmCommand::ToggleMaximize);
         push_id_cmd!("toggle_above", WmCommand::ToggleAbove);
         push_id_cmd!("refresh_decorations", WmCommand::RefreshDecorations);
-        push_id_cmd!("save_geometry", WmCommand::SaveGeometry);
-        push_id_cmd!("reset_rule", WmCommand::ResetRule);
         push_id_cmd!("begin_move", WmCommand::BeginMove);
 
         {
@@ -268,14 +232,45 @@ impl WmHost {
         }
         {
             let q = Rc::clone(&queue);
-            wm.add_fn2_u32_bool("set_borderless", move |id, v| {
-                q.borrow_mut().push(WmCommand::SetBorderless(id, v));
+            wm.add_fn2_u32_bool("set_maximized", move |id, v| {
+                q.borrow_mut().push(WmCommand::SetMaximized(id, v));
             })?;
         }
         {
             let q = Rc::clone(&queue);
             wm.add_fn2_u32_bool("set_fullscreen", move |id, v| {
                 q.borrow_mut().push(WmCommand::SetFullscreen(id, v));
+            })?;
+        }
+        {
+            let q = Rc::clone(&queue);
+            wm.add_fn2_u32_bool("set_above", move |id, v| {
+                q.borrow_mut().push(WmCommand::SetAbove(id, v));
+            })?;
+        }
+        {
+            let q = Rc::clone(&queue);
+            wm.add_fn2_u32_bool("set_below", move |id, v| {
+                q.borrow_mut().push(WmCommand::SetBelow(id, v));
+            })?;
+        }
+        {
+            let q = Rc::clone(&queue);
+            wm.add_fn2_u32_bool("set_skip_taskbar", move |id, v| {
+                q.borrow_mut().push(WmCommand::SetSkipTaskbar(id, v));
+            })?;
+        }
+        {
+            let q = Rc::clone(&queue);
+            wm.add_fn2_u32_bool("set_borderless", move |id, v| {
+                q.borrow_mut().push(WmCommand::SetBorderless(id, v));
+            })?;
+        }
+        {
+            let q = Rc::clone(&queue);
+            wm.add_fn3_u32_str_json("set_policy", move |id, _tag, val| {
+                q.borrow_mut()
+                    .push(WmCommand::SetPolicy(id, parse_policy_json(&val)));
             })?;
         }
         {
@@ -365,7 +360,6 @@ impl WmHost {
             host,
             api_state,
             queue,
-            rules_cache,
         })
     }
 
@@ -391,8 +385,7 @@ impl WmHost {
         self.api_state.cursor.set((x, y));
     }
 
-    pub fn sync_windows(&self, wins: &[WinSnapshot], rules: HashMap<Window, RuleSnapshot>) {
-        *self.rules_cache.borrow_mut() = rules;
+    pub fn sync_windows(&self, wins: &[WinSnapshot]) {
         let arr: Vec<serde_json::Value> = wins
             .iter()
             .map(|w| serde_json::to_value(w).unwrap_or_else(|_| json!({})))
@@ -429,12 +422,15 @@ impl WmHost {
     }
 
     pub fn on_window_open_single(&self, widget_idx: usize, win: &WinSnapshot) {
-        if win.borderless {
-            return;
-        }
         let val = serde_json::to_value(win).unwrap_or_else(|_| json!({}));
         self.host
             .call_hook_json_single(widget_idx, "on_window_open", &val);
+    }
+
+    pub fn on_window_updated_single(&self, widget_idx: usize, win: &WinSnapshot) {
+        let val = serde_json::to_value(win).unwrap_or_else(|_| json!({}));
+        self.host
+            .call_hook_json_single(widget_idx, "on_window_updated", &val);
     }
 
     pub fn on_pointer_motion(&self, rx: i32, ry: i32) {
